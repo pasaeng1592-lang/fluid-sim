@@ -691,6 +691,17 @@ function mergeOk(R, refF, pairs) {
   return true;
 }
 
+/* 접점 공유(노드 합치기)가 도면과 똑같이 동작하는지 — 자기유지 점을 같이 쓰는 '거의 같은' 공유는 빼고 엄격하게 */
+function mergeExact(def, pairs) {
+  if (!pairs || !pairs.length) return true;
+  const R = E.buildNet(def), refF = loadFuncs(R).F, F2 = loadFuncs(mergedNet(R, pairs)).F;
+  for (const key in refF) {
+    const d = diffFunc(refF[key].f, F2[key] ? F2[key].f : [], refF);
+    if (d.missing.length || d.bad.length || d.shared.length) return false;
+  }
+  return true;
+}
+
 /* ---------------- 표시 문구 ---------------- */
 function litText(l) {
   const n = varOf(l), s = l.endsWith('+');
@@ -1786,7 +1797,7 @@ function installReport(full, place, P) {
   return { items, missing: missing.length, wrong, total, placed, ok: !missing.length && !wrong };
 }
 
-const API = { makePanel, buildWireNet, analyze, autoWire, wireGuide, mapTable, validWires, refFunctions, paths, sopOf, compareSop, jackName, shortTitle, CIRC,
+const API = { makePanel, buildWireNet, analyze, autoWire, mergeExact, wireGuide, mapTable, validWires, refFunctions, paths, sopOf, compareSop, jackName, shortTitle, CIRC,
   portName, valveName, validTubes, airModel, analyzeAir, autoPipe, startWires, AIR, homePlace, placeCheck, installReport };
 if (typeof module !== 'undefined' && module.exports) module.exports = API;
 root.HSIM = Object.assign(root.HSIM || {}, { WIRE: API });

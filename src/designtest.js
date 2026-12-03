@@ -9,10 +9,10 @@ const D = require('./design.js');
 let all = true;
 const fail = msg => { all = false; console.log('  <<<', msg); };
 
-// 1) 모범 재설계
-for (const P of PROBLEMS) {
+// 1) 모범 재설계: 묶음 방식(기본) · 단계 방식
+for (const method of ['group', 'step']) for (const P of PROBLEMS) {
   const models = {};
-  for (const st of D.designStages(P)) models[st] = D.modelDesign(P, st);
+  for (const st of D.designStages(P)) models[st] = D.modelDesign(P, st, method);
   for (const target of ['fix', 'app']) {
     if (target === 'app' && !P.app) continue;
     const st = target === 'app' && models.app ? 'app' : 'basic';
@@ -31,7 +31,11 @@ for (const P of PROBLEMS) {
     const chk = D.checkDesign(P, st, M.rungs);
     const within = M.info.relaysUsed.length <= M.info.lim;
     const ok = !errs.length && run.ok && !Object.keys(aw.overflow).length && chk.ok && within;
-    console.log(`${P.key} ${target}(${st}): 릴레이 ${M.info.relaysUsed.length}/${M.info.lim} 선 ${aw.wires.length} ${ok ? 'OK' : 'FAIL'}`);
+    const exact = Wm.mergeExact(def, aw.merges);
+    const expl = Array.isArray(M.explain) && M.explain.length >= 4 && M.explain.every(x => x.h && x.p.every(t => typeof t === 'string' && !/undefined|NaN|\[object/.test(t)));
+    if (method === 'group' && (!exact || !M.info.ok)) { all = false; console.log('  <<< 접점 공유가 도면과 다름'); }
+    if (!expl) { all = false; console.log('  <<< 설명 문장 이상'); }
+    console.log(`[${method}] ${P.key} ${target}(${st}): 릴레이 ${M.info.relaysUsed.length}/${M.info.lim} 선 ${aw.wires.length} ${ok ? 'OK' : 'FAIL'}`);
     if (!ok) fail(JSON.stringify({ errs: errs.slice(0, 3).map(e => e.text), overflow: aw.overflow, run: run.ok, chk: chk.errors, within }));
   }
 }

@@ -361,7 +361,7 @@ function outputPlan(P, PV, steps) {
   return outs;
 }
 
-function modelDesign(P, stage) {
+function modelDesignStep(P, stage) {
   const app = stage === 'app' && P.kind === 'pneu' && !!P.app;
   stage = app ? 'app' : 'basic';
   const PV = stagePV(P, stage), steps = stepsOf(P), m = steps.length, lim = relayLimit(P, stage);
@@ -460,7 +460,7 @@ function modelDesign(P, stage) {
   const used = new Set();
   for (const r of rungs) { for (const t of r.t) if (/^\/?K\d+$/.test(t)) used.add(tokName(t)); for (const o of r.o) if (/^K\d+$/.test(o)) used.add(o); }
   const info = { P, PV, stage, steps, m, lim, resetRelay, kc, delay, sd, alone, last, role, outs, plan: best, aux, relaysUsed: [...used].sort(byNum) };
-  return { rungs: rungs.map(r => ({ t: r.t, o: r.o })), meta: rungs, info, explain: explainModel(info, rungs) };
+  return { method: 'step', rungs: rungs.map(r => ({ t: r.t, o: r.o })), meta: rungs, info, explain: explainModel(info, rungs) };
 }
 
 /* ---------- 설계 순서 설명 ---------- */
@@ -558,6 +558,336 @@ function explainModel(I, rungs) {
 }
 
 /* ======================================================================
+   모범 재설계 ② 묶음 방식 (기본)
+   ① 같은 실린더가 두 번 움직이기 전에 끊어서 묶음으로 나눔
+   ② 묶음 첫 릴레이만 자기유지: (앞 센서 · 앞 릴레이 ‖ 자기) · 다음 묶음 릴레이 b
+      마지막 묶음은 끝 센서 b접점으로 바로 끊음 (근접센서면 리셋 릴레이)
+   ③ 묶음 안 릴레이는 자기유지 없이 "앞 동작 끝 센서 · 앞 릴레이"
+      (그 실린더가 묶음 안에서 다시 안 움직여서 센서가 묶음 끝까지 눌려 있음)
+   ④ 출력: 한 번에 한 묶음만 켜져 있어서 대부분 릴레이 a접점 하나.
+      여러 묶음에 걸치면(단동 밸브) 묶음마다 맡는 릴레이를 병렬로 · 끄는 단계 b접점
+   ====================================================================== */
+function groupsOf(steps) {
+  const out = []; let cur = null, moved = null;
+  steps.forEach((g, i) => {
+    const ids = Object.keys(g);
+    if (!cur || ids.some(id => moved.has(id))) { cur = { no: out.length + 1, steps: [] }; out.push(cur); moved = new Set(); }
+    cur.steps.push(i + 1); ids.forEach(id => moved.add(id));
+  });
+  for (const G of out) { G.first = G.steps[0]; G.last = G.steps[G.steps.length - 1]; }
+  return out;
+}
+/* 솔레노이드마다 단계별로 켜야(1) · 꺼야(0) · 상관없음('-') */
+function solReqs(P, PV, steps) {
+  const m = steps.length, out = [];
+  const row = id => P.seq.rows.find(r => r.id === id);
+  for (const a of PV.acts) {
+    const v = a.valve;
+    const add = (sol, kind, f, d) => { const r = [null]; for (let k = 1; k <= m; k++) r.push(f(k)); out.push({ sol, act: a.id, kind, r, d }); };
+    if (a.type === 'cyl') {
+      const mv = k => { const x = steps[k - 1][a.id]; return x === 'ext' || x === 'ret' ? x : null; };
+      const at = k => (row(a.id).pos[k - 1] ? 'ext' : 'ret');   // 단계 k가 시작할 때 위치
+      if (v.kind === '52s' || v.kind === '42s') add(v.sol, 'spring', k => (mv(k) ? (mv(k) === v.onDir ? 1 : 0) : a.supply ? '-' : (at(k) === v.onDir ? 1 : 0)), v.onDir);
+      else if (v.kind === '52d' || v.kind === '42d' || v.kind === '43') {
+        const kd = v.kind === '43' ? 'center' : 'memory';
+        add(v.l, kd, k => (mv(k) ? (mv(k) === v.lDir ? 1 : 0) : at(k) === v.lDir ? '-' : 0), v.lDir);
+        add(v.r, kd, k => (mv(k) ? (mv(k) === v.rDir ? 1 : 0) : at(k) === v.rDir ? '-' : 0), v.rDir);
+      }
+      if (a.supply) add(a.supply.sol, 'supply', k => (mv(k) ? 1 : 0), 'supply');
+    } else {
+      const run = [null]; let st = 'stop';
+      for (let k = 1; k <= m; k++) { if (steps[k - 1][a.id] !== undefined) st = steps[k - 1][a.id]; run.push(st); }
+      if (v.kind === '22') add(v.sol, 'motor', k => (run[k] === v.onDir ? 1 : 0), v.onDir);
+      else if (v.kind === '42s') add(v.sol, 'motordir', k => (run[k] === v.onDir ? 1 : run[k] === v.offDir ? 0 : '-'), v.onDir);
+      if (a.supply) add(a.supply.sol, 'supply', k => (run[k] !== 'stop' ? 1 : 0), 'supply');
+    }
+  }
+  return out;
+}
+/* 켜야 하는 단계를 묶음별 릴레이로 덮기: 묶음마다 처음 켜야 하는 단계의 릴레이(묶음 끝까지 켜짐), 묶음 안에서 꺼야 하면 그 단계 릴레이 b */
+function coverReq(q, G) {
+  const m = q.r.length - 1, terms = [];
+  for (let k = 1; k <= m;) {
+    if (q.r[k] === 0) { k++; continue; }
+    let b = k; while (b < m && q.r[b + 1] !== 0) b++;
+    for (const grp of G) {
+      const lo = Math.max(k, grp.first), hi = Math.min(b, grp.last);
+      let s0 = 0; for (let s = lo; s <= hi; s++) if (q.r[s] === 1) { s0 = s; break; }
+      if (!s0) continue;
+      terms.push({ g: grp.no, s: s0, start: q.timerAt === s0 ? 'T1' : 'K' + s0, end: b < grp.last ? 'K' + (b + 1) : null });
+    }
+    k = b + 1;
+  }
+  return terms;
+}
+function termsTokens(terms) {
+  const starts = terms.map(t => t.start), ends = [...new Set(terms.filter(t => t.end).map(t => t.end))];
+  const par = []; starts.forEach((x, i) => { if (i) par.push('|'); par.push(x); });
+  return (starts.length > 1 && ends.length ? ['('].concat(par, [')']) : par).concat(ends.map(e => '/' + e));
+}
+/* 모범 배선에서 릴레이 접점(극)을 어떻게 쓰는지: 극 수 · 한 극을 여러 줄이 같이 쓰는 곳 */
+function contactShare(PV, rungs, meta) {
+  const D = designDef(rungs, meta), out = {};
+  let aw;
+  try { aw = WIRE.autoWire(WIRE.makePanel(PV, D.def), D.def); } catch (e) { return out; }
+  const net = E.buildNet(D.def);
+  for (const e of net.els) {
+    if (!(e.type === 'no' || e.type === 'nc') || !/^K\d+$/.test(e.name)) continue;
+    const asg = aw.assign[e.id]; if (!asg) continue;
+    const m = /^d(\d+)_/.exec(e.col || ''), row = m ? +m[1] + 1 : 0;
+    const o = out[e.name] = out[e.name] || { uses: 0, poles: new Map() };
+    o.uses++;
+    if (!o.poles.has(asg.jacks[0])) o.poles.set(asg.jacks[0], []);
+    o.poles.get(asg.jacks[0]).push({ row, b: e.type === 'nc' });
+  }
+  for (const k in out) {
+    const o = out[k], parts = [];
+    for (const list of o.poles.values()) {
+      if (list.length < 2) continue;
+      const rb = [...new Set(list.filter(x => x.b).map(x => x.row))], ra = [...new Set(list.filter(x => !x.b).map(x => x.row))];
+      if (rb.length && ra.length) parts.push(`${rb.join('·')}번 줄 b접점과 ${ra[0]}번 줄 a접점은 c접점 하나(공통 COM)로 나눠 써요.` + (ra.length > 1 ? ` 그 a접점에서 ${ra.slice(1).join('·')}번 줄도 같이 받아요.` : ''));
+      else if (ra.length > 1) parts.push(`${ra.join('·')}번 줄은 a접점 하나를 같이 써요(한 접점 뒤에서 갈라짐).`);
+      else if (rb.length > 1) parts.push(`${rb.join('·')}번 줄은 b접점 하나를 같이 써요.`);
+    }
+    o.n = o.poles.size; o.text = parts;
+  }
+  return out;
+}
+/* 트레이너에 꽂을 수 있는지(접점 수) — 모범 배선이 넘치는 기기 */
+function overflowOf(PV, rungs, meta) {
+  const D = designDef(rungs, meta);
+  if (D.errors.length) return { bad: true, ov: {} };
+  try {
+    const aw = WIRE.autoWire(WIRE.makePanel(PV, D.def), D.def);
+    // 접점을 나눠 써야 맞으면, 나눠 쓴 배선이 도면과 똑같이 동작할 때만 (자기유지 점 공유처럼 조건이 달라지는 공유는 안 씀)
+    return { bad: !!(aw.fail && aw.fail.length) || !WIRE.mergeExact(D.def, aw.merges), ov: aw.overflow || {} };
+  } catch (e) { return { bad: true, ov: {} }; }
+}
+
+function modelDesignGroup(P, stage) {
+  const app = stage === 'app' && P.kind === 'pneu' && !!P.app;
+  stage = app ? 'app' : 'basic';
+  const PV = stagePV(P, stage), steps = stepsOf(P), m = steps.length, lim = relayLimit(P, stage);
+  const meta = { tsec: P.tsec || 3, cpre: P.cpre || 3 };
+  const G = groupsOf(steps), n = G.length;
+  const K = i => 'K' + i;
+  const done = i => doneSensors(PV, steps[i - 1]);
+  for (let i = 1; i <= m; i++) if (!done(i).length) throw new Error(P.key + ': ' + i + '단계에 끝을 확인할 센서가 없어요');
+  if (n < 2) throw new Error(P.key + ': 묶음이 하나뿐이에요');
+  const last = done(m);
+  let next = m + 1;
+  const resetRelay = !(last.length === 1 && /^LS/.test(last[0])) ? K(next++) : null;
+  const kc = app ? K(next++) : null;
+  const delay = app && P.app.delay ? P.app.delay : null;
+  let sd = 0, alone = false;
+  if (delay) { sd = steps.findIndex(g => g[delay.act] === delay.dir) + 1; alone = Object.keys(steps[sd - 1]).length === 1; if (alone && sd === 1) throw new Error(P.key + ': 1단계 지연은 아직 못 그려요'); }
+  // 출력: 요구표 → 묶음별 덮기
+  const reqs = solReqs(P, PV, steps);
+  if (delay && !alone) { const q = reqs.find(q => q.act === delay.act && q.r[sd] === 1 && q.d === delay.dir); if (!q) throw new Error(P.key + ': 지연 동작 솔레노이드를 못 찾았어요'); q.timerAt = sd; }
+  const outMap = new Map();
+  for (const q of reqs) {
+    const terms = coverReq(q, G); if (!terms.length) continue;
+    const t = termsTokens(terms), key = t.join(' ');
+    if (!outMap.has(key)) outMap.set(key, { t, o: [], qs: [], terms });
+    const x = outMap.get(key); x.o.push(q.sol); x.qs.push(q);
+  }
+  const outRungs = [...outMap.values()].map(x => ({ t: x.t, o: x.o.slice().sort(byNum), qs: x.qs, terms: x.terms })).sort((a, b) => byNum(a.o[0], b.o[0]));
+  const restart = !kc ? null : n <= 2 ? [kc] : [kc].concat(G.slice(2).map(g => '/' + K(g.first)));
+  // opt.pairTop: 다음 묶음 b접점을 맨 위에 둘 묶음 번호들 · opt.relayFirst: 묶음 안 릴레이를 "앞 릴레이 · 센서" 순서로(앞 릴레이 a접점을 다른 줄과 같이 쓸 수 있게)
+  const build = (opt, cnt) => {
+    const pairTop = opt.pairTop, chain = i => (opt.relayFirst ? [K(i - 1)].concat(done(i - 1)) : done(i - 1).concat([K(i - 1)]));
+    const rungs = [];
+    for (const grp of G) {
+      const j = grp.no, i0 = grp.first;
+      const tmr = delay && alone && sd === i0;
+      if (tmr) rungs.push({ t: done(i0 - 1).concat([K(i0 - 1)]), o: ['T1'], kind: 'timer', i: i0 });
+      const setT = j === 1 ? ['PB1'] : (tmr ? ['T1'] : done(i0 - 1)).concat([K(i0 - 1)]);
+      const par = ['('].concat(setT, ['|', K(i0)]);
+      if (j === 1 && restart) par.push('|', ...restart);
+      par.push(')');
+      const rst = j < n ? ['/' + K(G[j].first)] : resetRelay ? ['/' + resetRelay] : ['/' + last[0]];
+      rungs.push({ t: pairTop.has(j) ? rst.concat(par) : par.concat(rst), o: [K(i0)], kind: 'group', i: i0, g: j });
+      if (delay && !alone && sd === i0) rungs.push({ t: [K(i0)], o: ['T1'], kind: 'timer', i: i0 });
+      for (const i of grp.steps.slice(1)) {
+        const tm = delay && alone && sd === i;
+        if (tm) rungs.push({ t: done(i - 1).concat([K(i - 1)]), o: ['T1'], kind: 'timer', i });
+        rungs.push({ t: tm ? ['T1', K(i - 1)] : chain(i), o: [K(i)], kind: 'step', i, g: j });
+        if (delay && !alone && sd === i) rungs.push({ t: [K(i)], o: ['T1'], kind: 'timer', i });
+      }
+    }
+    if (resetRelay) rungs.push({ t: last.concat([K(m)]), o: [resetRelay], kind: 'reset' });
+    if (kc) {
+      rungs.push({ t: ['(', 'PB2', '|', kc, ')', '/C1'], o: [kc], kind: 'cont' });
+      rungs.push({ t: [kc, cnt], o: ['C1'], kind: 'count' });
+      rungs.push({ t: ['PB3'], o: ['C1R'], kind: 'creset' });
+    }
+    for (const x of outRungs) rungs.push({ t: x.t.slice(), o: x.o.slice(), kind: 'out', qs: x.qs, terms: x.terms });
+    return { rungs, aux: {}, pairTop, relayFirst: !!opt.relayFirst, cnt, next };
+  };
+  // 남는 릴레이를 접점이 모자란 릴레이 코일과 병렬로(보조 릴레이) — 출력 · 카운터 쪽 접점을 옮김
+  const withAux = (R, ov) => {
+    const rungs = R.rungs.map(r => Object.assign({}, r, { t: r.t.slice(), o: r.o.slice() }));
+    let nx = R.next; const aux = {};
+    for (const k of Object.keys(ov).filter(k => /^K\d+$/.test(k)).sort(byNum)) {
+      if (nx > lim) return null;
+      const ka = K(nx++); aux[k] = ka;
+      const cr = rungs.find(r => r.kind !== 'out' && r.o.includes(k)); if (!cr) return null;
+      cr.o.push(ka);
+      let extra = ov[k];
+      const mov = rungs.filter(r => r.kind === 'out' || r.kind === 'count');
+      for (let j = mov.length - 1; j >= 0 && extra > 0; j--) mov[j].t = mov[j].t.map(t => { if (extra > 0 && tokName(t) === k) { extra--; return (isB(t) ? '/' : '') + ka; } return t; });
+      if (extra > 0) return null;
+    }
+    return Object.assign({}, R, { rungs, aux, next: nx });
+  };
+  const cands = kc ? [1, m].concat(Array.from({ length: m }, (_, i) => i + 1)).filter((v, i, a) => a.indexOf(v) === i).map(K) : [null];
+  let chosen = null, lastTry = null;
+  // 접점을 4개 넘게 쓰는 릴레이 (모범 배선이 공유로 맞춰 버려도 보이게 직접 셈)
+  const overUse = R => { const u = {}; for (const r of R.rungs) for (const t of r.t) if (/^\/?K\d+$/.test(t)) u[tokName(t)] = (u[tokName(t)] || 0) + 1; const o = {}; for (const k in u) if (u[k] > 4) o[k] = u[k] - 4; return o; };
+  const tryR = R => {
+    if (!R) return false; lastTry = R;
+    const o = overflowOf(PV, R.rungs, meta);
+    R.ov = Object.assign({}, overUse(R), o.ov);
+    if (!o.bad && !Object.keys(o.ov).length) { chosen = R; return true; }
+    return false;
+  };
+  // 후보를 모두 만들어서 간단한 순서대로 확인: 보조 릴레이 안 씀 → 접점 넘침 적음 → 원래 순서
+  const plans = [];
+  const ptOf = ov => { const pt = new Set(); for (const k in ov) { const grp = G.find(g => K(g.first) === k); if (grp && grp.no > 1) pt.add(grp.no - 1); } return pt; };
+  for (const relayFirst of [false, true]) for (const cnt of cands) {
+    const base = build({ pairTop: new Set(), relayFirst }, cnt), ov = overUse(base);
+    plans.push(base);
+    const pt = ptOf(ov);
+    const top = pt.size ? build({ pairTop: pt, relayFirst }, cnt) : null;
+    if (top) plans.push(top);
+    const a1 = withAux(base, ov); if (a1) plans.push(a1);
+    if (top) { const a2 = withAux(top, overUse(top)); if (a2) plans.push(a2); }
+  }
+  const est = R => { const o = overUse(R); for (const j of R.pairTop) { const k = K(G[j].first); if (o[k]) o[k]--; } return Object.values(o).reduce((x, v) => x + Math.max(0, v), 0); };
+  const order = plans.map((R, i) => ({ R, i, na: Object.keys(R.aux).length, e: est(R) })).sort((a, b) => a.na - b.na || a.e - b.e || a.i - b.i);
+  for (const p of order) if (tryR(p.R)) break;
+  const R = chosen || lastTry;
+  const rungs = R.rungs;
+  // 줄 설명
+  const outNote = q => (q.kind === 'supply' ? q.act + ' 공급' : MARK[q.d] ? q.act + MARK[q.d] : q.act + ' ' + DIRW[q.d]);
+  for (const r of rungs) {
+    r.note = r.kind === 'group' ? `${r.i}단계 ${motionText(P, steps[r.i - 1])} · 묶음 ${r.g} 시작` : r.kind === 'step' ? `${r.i}단계 ${motionText(P, steps[r.i - 1])}`
+      : r.kind === 'timer' ? `타이머 ${P.tsec || 3}초` : r.kind === 'reset' ? '사이클 끝 리셋' : r.kind === 'cont' ? '연속 운전 (PB2)'
+      : r.kind === 'count' ? '카운터 세기' : r.kind === 'creset' ? '카운터 리셋 (PB3)' : (r.qs || []).map(outNote).join(' / ');
+  }
+  const use = {}; for (const r of rungs) for (const t of r.t) if (/^\/?K\d+$/.test(t)) use[tokName(t)] = (use[tokName(t)] || 0) + 1;
+  const used = new Set();
+  for (const r of rungs) { for (const t of r.t) if (/^\/?K\d+$/.test(t)) used.add(tokName(t)); for (const o of r.o) if (/^K\d+$/.test(o)) used.add(o); }
+  const share = contactShare(PV, rungs, meta);
+  const info = { P, PV, stage, steps, m, n, G, lim, resetRelay, kc, delay, sd, alone, last, restart, reqs, outRungs, cnt: R.cnt, aux: R.aux, pairTop: [...R.pairTop], relayFirst: R.relayFirst, use, share, ok: !!chosen, relaysUsed: [...used].sort(byNum) };
+  return { method: 'group', rungs: rungs.map(r => ({ t: r.t, o: r.o })), meta: rungs, info, explain: explainGroup(info, rungs) };
+}
+
+function explainGroup(I, rungs) {
+  const { P, PV, steps, m, n, G, lim, resetRelay, kc, delay, sd, alone, last } = I;
+  const K = i => 'K' + i;
+  const done = i => doneSensors(PV, steps[i - 1]);
+  const where = s => s + '(' + sensorWhere(PV, s) + ')';
+  const sec = [];
+  const gText = grp => grp.steps.map(i => motionText(P, steps[i - 1])).join(' → ');
+  // 1. 묶음 나누기
+  const table = steps.map((g, k) => {
+    const i = k + 1, grp = G.find(x => x.steps.includes(i)), head = grp.first === i;
+    let on;
+    if (i === 1) on = 'PB1' + (kc ? ' 또는 ' + kc + '(연속)' : '') + ' · 자기유지';
+    else if (delay && alone && sd === i) on = `T1 (${done(i - 1).join(' · ')} 후 ${P.tsec || 3}초) · ${K(i - 1)}` + (head ? ' · 자기유지' : '');
+    else on = done(i - 1).join(' · ') + ' · ' + K(i - 1) + (head ? ' · 자기유지' : '');
+    return { i, relay: K(i), grp: grp.no, head, on, act: motionText(P, g), end: done(i).map(where).join(' · ') };
+  });
+  sec.push({ h: '묶음 나누기', p: [
+    `변위단계선도 "${P.seqText}"를 ${m}단계로 나누고, 같은 실린더가 두 번째로 움직이기 전에 끊으면 ${n}묶음이에요: ` + G.map(grp => `묶음 ${grp.no} (${gText(grp)})`).join(', ') + '.',
+    `단계마다 릴레이 1개 → ${K(1)}~${K(m)}. 묶음의 첫 릴레이(${G.map(g => K(g.first)).join(' · ')})만 자기유지해요.`,
+  ], table });
+  // 2. 묶음 릴레이
+  const gp = [];
+  gp.push(`${K(1)} = (PB1 ‖ ${K(1)}${kc ? ' ‖ ' + I.restart.map(t => (isB(t) ? tokName(t) + 'b' : t)).join(' · ') : ''}) · ${K(G[1].first)}b — PB1로 켜지고 자기유지, 다음 묶음 릴레이 ${josa(K(G[1].first), '이', '가')} 켜지면 b접점이 열려서 끊겨요.`);
+  for (const grp of G.slice(1)) {
+    const i0 = grp.first, set = (delay && alone && sd === i0 ? ['T1'] : done(i0 - 1)).concat([K(i0 - 1)]).join(' · ');
+    const rst = grp.no < n ? `${K(G[grp.no].first)}b` : resetRelay ? `${resetRelay}b` : `${last[0]}b`;
+    gp.push(`${K(i0)} = (${set} ‖ ${K(i0)}) · ${rst} — 앞 묶음 마지막 릴레이(${K(i0 - 1)})가 켜져 있고 앞 동작이 끝나면(${done(i0 - 1).join(' · ')}) 켜져서 자기유지.` + (grp.no < n ? ` 다음 묶음(${K(G[grp.no].first)})이 시작되면 끊겨요.` : ''));
+  }
+  gp.push('묶음 릴레이가 켜지면 그 b접점이 앞 묶음 릴레이를 끊고, 앞 묶음 안의 릴레이들은 줄줄이 같이 꺼져요. 그래서 한 번에 한 묶음만 켜져 있어요.');
+  sec.push({ h: '묶음 릴레이 — 자기유지 · 다음 묶음이 끊기', p: gp });
+  // 3. 묶음 안 릴레이
+  const inner = [];
+  for (const grp of G) for (const i of grp.steps.slice(1)) inner.push(`${K(i)} = ${(delay && alone && sd === i ? ['T1'] : done(i - 1)).concat([K(i - 1)]).join(' · ')}`);
+  if (inner.length) sec.push({ h: '묶음 안 릴레이 — 자기유지 없음', p: [
+    inner.join(', ') + '.',
+    '한 묶음 안에서는 같은 실린더가 다시 움직이지 않아서, 켜 준 센서가 묶음이 끝날 때까지 계속 눌려 있어요. 그래서 자기유지가 없어도 안 꺼지고, 묶음 릴레이가 꺼지면 같이 꺼져요.',
+  ] });
+  // 4. 마지막 묶음 끊기
+  const gl = G[n - 1];
+  if (resetRelay) {
+    const why = last.some(s => /^S\d/.test(s)) ? `${last.filter(s => /^S\d/.test(s)).join(' · ')} 근접센서는 b접점이 없어서` : '끝 확인 센서가 두 개라서';
+    sec.push({ h: '사이클 끝 — 마지막 묶음 끊기', p: [
+      `${why} 리셋 릴레이 ${resetRelay}(= ${last.join(' · ')} · ${K(m)})${jp(resetRelay, '을', '를')} 쓰고, 마지막 묶음 릴레이 ${K(gl.first)} 줄에 ${resetRelay} b접점을 넣었어요.`,
+      `${last.map(where).join(' · ')}에 닿으면 ${resetRelay} → ${josa(K(gl.first), '이', '가')} 끊기고 묶음 안 릴레이가 같이 꺼져요. ${josa(K(m), '이', '가')} 꺼지면 ${resetRelay}도 풀려요.`,
+    ] });
+  } else {
+    sec.push({ h: '사이클 끝 — 마지막 묶음 끊기', p: [
+      `마지막 묶음 릴레이 ${K(gl.first)} 줄에 ${last[0]} b접점을 바로 넣었어요. ${where(last[0])}에 닿는 순간 ${josa(K(gl.first), '이', '가')} 끊기고, 묶음 안 릴레이가 같이 꺼지면서 사이클이 끝나요.`,
+      `${josa(K(gl.first), '이', '가')} 켜지는 ${gl.first}단계에는 ${josa(last[0], '이', '가')} 떨어져 있어서(그 실린더가 아직 안 돌아옴) b접점만으로 끊어도 돼요. 대기 때 ${josa(last[0], '이', '가')} 눌려 있어도 ${K(1)}은 PB1로 켜지니까 상관없어요.`,
+    ] });
+  }
+  // 5. 출력
+  const op = [];
+  const byAct = {};
+  for (const x of rungs.filter(r => r.kind === 'out')) for (const q of x.qs || []) (byAct[q.act] = byAct[q.act] || []).push({ q, x });
+  for (const a of PV.acts) {
+    const list = byAct[a.id]; if (!list) continue;
+    const v = a.valve, vk = VKIND[v.kind] || v.kind;
+    const parts = list.map(({ q, x }) => `${q.sol} = ${exprText(x.t)}`);
+    let why;
+    const span = list.some(({ x }) => x.terms.length > 1);
+    if ((v.kind === '52s' || v.kind === '42s') && a.type === 'cyl' && !a.supply) why = `스프링 복귀라 ${DIRW[v.onDir]}해 있는 동안 계속 켜야 해요.` + (span ? ' 그 구간이 여러 묶음에 걸쳐서 묶음마다 맡는 릴레이를 병렬로 묶고, 반대로 움직이는 단계 b접점으로 끊어요.' : ' 한 묶음 안에서 끝나서 그 단계 릴레이 하나면 돼요(묶음이 끝나면 같이 꺼짐).');
+    else if (v.kind === '52d' || v.kind === '42d') why = '복동(메모리) 밸브라 움직이는 단계 릴레이로 켜기만 하면 돼요. 묶음이 끝나면 같이 꺼지고, 반대쪽은 다른 묶음이라 겹치지 않아요.';
+    else if (v.kind === '43') why = '스프링 센터라 움직이는 동안 켜져 있어야 하는데, 그 단계 릴레이가 묶음 끝까지 켜져 있어서 돼요. 반대쪽은 다른 묶음이라 겹치지 않아요.';
+    else if (v.kind === '22') why = '모터가 도는 단계 동안 켜요.';
+    else why = a.type === 'cyl' ? '움직이는 단계에 맞춰 켜요.' : `${DIRW[v.onDir]} 단계 동안만 켜요(끄면 ${DIRW[v.offDir]}).`;
+    if (a.supply) why += ` 공급 밸브 ${josa(a.supply.sol, '은', '는')} ${a.type === 'cyl' ? '실린더가 움직이는 단계에만 켜서, 나머지 단계는 막아서 제자리에 세워요(그래서 방향 밸브는 그때 상관없음)' : '모터가 도는 동안 켜요'}.`;
+    op.push(`${a.type === 'cyl' ? '실린더' : '모터'} ${a.id} (${vk}): ${parts.join(', ')} — ${why}`);
+  }
+  if (rungs.some(x => x.kind === 'out' && x.o.length > 1)) op.push('켜는 조건이 같은 솔레노이드는 한 줄에 같이 달았어요.');
+  sec.push({ h: '출력(솔레노이드) 회로', p: op });
+  // 6. 응용
+  if (kc) {
+    const ap = [`연속 3회: ${kc} = (PB2 ‖ ${kc}) · C1b — PB2로 켜고 자기유지, 카운터가 3을 세면 C1 b접점이 열려 풀려요.`];
+    if (n <= 2) ap.push(`${K(1)} 시작에 ${kc} a접점을 PB1과 병렬로 넣었어요. 마지막 묶음이 끊기면 ${K(G[1].first)} b접점이 다시 닫혀서, ${josa(kc, '이', '가')} 켜져 있는 동안 바로 다음 사이클이 시작돼요.`);
+    else ap.push(`${K(1)} 시작에 "${kc} · ${G.slice(2).map(g => K(g.first) + 'b').join(' · ')}"를 PB1과 병렬로 넣었어요. ${josa(K(G[1].first), '은', '는')} 원래 ${K(1)} 줄에 b접점으로 있고, 나머지 묶음 릴레이 b접점까지 같이 넣어야 묶음이 모두 꺼진 사이클 끝에만 다시 시작돼요.`);
+    ap.push(`카운터 C1 = ${kc} · ${I.cnt} — 연속 운전 중 사이클마다 한 번(${josa(I.cnt, '이', '가')} 켜질 때) 세요. PB1로 돌릴 때는 ${josa(kc, '이', '가')} 꺼져 있어서 안 세요. PB3 → C1 리셋.`);
+    if (delay) {
+      ap.push(alone
+        ? `타이머: ${sd}단계(${delay.act}${MARK[delay.dir] || ''})는 앞 동작 끝 센서 대신 T1로 켜요. T1 코일 = ${done(sd - 1).join(' · ')} · ${K(sd - 1)} → ${P.tsec || 3}초 뒤 T1 a접점으로 ${K(sd)}.`
+        : `타이머: ${sd}단계가 시작되면(T1 코일 = ${K(sd)}) 같은 단계의 다른 동작은 바로, ${delay.act} ${DIRW[delay.dir]}만 ${P.tsec || 3}초 뒤 T1 a접점으로 켜요.`);
+    }
+    const chg = (P.app.valveNotes || []).map(x => `${x.act} → ${x.text}`);
+    if (chg.length) ap.push('밸브 변경: ' + chg.join(', ') + ' — 출력 회로를 바뀐 밸브에 맞춰 같은 규칙으로 다시 짰어요.');
+    sec.push({ h: '응용 회로 더하기', p: ap });
+  }
+  // 7. 개수 확인
+  const nUsed = I.relaysUsed.length, S = I.share || {};
+  const poles = Object.keys(S).sort(byNum).map(k => `${k} ${S[k].n}`).join(' · ');
+  const cp = [
+    `릴레이 ${I.relaysUsed.join(' · ')} = ${nUsed}개 — 주어진 ${lim}개 안이에요${nUsed < lim ? ` (${lim - nUsed}개 남음)` : ''}.`,
+    `릴레이마다 쓰는 c접점: ${poles} (한 개에 4개까지).`,
+  ];
+  for (const k of Object.keys(S).sort(byNum)) if (S[k].text.length) cp.push(`${k}: ${S[k].uses}곳에 쓰지만 접점은 ${S[k].n}개예요. ${S[k].text.join(' ')}`);
+  for (const j of I.pairTop) { const k = K(G[j].first); cp.push(`그래서 ${K(G[j - 1].first)} 줄은 ${k} b접점을 맨 위(+24V 쪽)에 그렸어요. 공통(COM)을 +24V에 물리고 NO는 ${k} 자기유지, NC는 ${K(G[j - 1].first)} 쪽으로 꽂아요.`); }
+  for (const k in I.aux) cp.push(`${k} 접점이 모자라서 남는 ${josa(I.aux[k], '을', '를')} ${k} 코일과 같은 줄에 병렬로 달았어요(보조 릴레이). ${josa(I.aux[k], '은', '는')} ${josa(k, '과', '와')} 똑같이 켜지고 꺼져요.`);
+  cp.push('리밋스위치 · 근접센서는 한 곳에만 썼어요(c접점 · 출력이 하나).');
+  sec.push({ h: '개수 확인', p: cp });
+  return sec;
+}
+
+/* 모범 재설계: 묶음 방식(기본) · 단계 방식 */
+function modelDesign(P, stage, method) { return method === 'step' ? modelDesignStep(P, stage) : modelDesignGroup(P, stage); }
+
+/* ======================================================================
    저장 형식 정리 (localStorage에서 읽은 값 확인)
    ====================================================================== */
 function cleanRungs(raw) {
@@ -565,7 +895,7 @@ function cleanRungs(raw) {
   return raw.filter(r => r && Array.isArray(r.t) && Array.isArray(r.o)).map(r => ({ t: r.t.filter(t => typeof t === 'string' && t.length < 8), o: r.o.filter(t => typeof t === 'string' && t.length < 8) })).slice(0, 40);
 }
 
-const API = { parseTokens, designDef, exprText, rungText, loadOf, contactOf, loadLabel, palette, relayLimit, designStages, stagePV, drawingDef, checkDesign, modelDesign, stepsOf, motionText, cleanRungs, josa, ro };
+const API = { parseTokens, designDef, exprText, rungText, loadOf, contactOf, loadLabel, palette, relayLimit, designStages, stagePV, drawingDef, checkDesign, modelDesign, modelDesignStep, modelDesignGroup, groupsOf, stepsOf, motionText, cleanRungs, josa, ro };
 if (NODE) module.exports = API;
 root.HSIM = Object.assign(root.HSIM || {}, { DESIGN: API });
 })(typeof window !== 'undefined' ? window : globalThis);

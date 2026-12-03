@@ -863,7 +863,7 @@ function headerUI() {
   document.querySelectorAll('.modes button').forEach(b => b.setAttribute('aria-selected', b.dataset.view === app.view ? 'true' : 'false'));
   const badge = $('#viewBadge');
   badge.className = 'badge' + (app.view === 'fix' ? ' ok' : app.view === 'prac' ? ' prac' : app.view === 'app' ? ' ap' : app.view === 'wire' ? ' wv' : app.view === 'design' ? ' ds' : '');
-  badge.textContent = app.view === 'wire' ? '배선 연습 기준 · ' + refName() : app.view === 'design' ? `재설계 · ${app.design.mode === 'model' ? '모범' : '내 설계'} · ${app.design.stage === 'app' ? '응용 동작' : '기본 동작'}` : app.view === 'fix' ? '정정 도면 · 바뀐 곳 초록 표시' : app.view === 'prac' ? '오류 연습 · 무작위 오류 ' + app.prac.changes.length + '개' : app.view === 'app' ? (P.kind === 'pneu' ? '응용 동작 · 바뀐 곳 보라색 표시' : '응용 동작 · 전기 회로는 정정 도면과 같음') : (P.errors.length ? '문제 도면 · 오류 ' + P.errors.length + '곳' : '문제 도면 · 오류 없음');
+  badge.textContent = app.view === 'wire' ? '배선 연습 기준 · ' + refName() : app.view === 'design' ? `재설계 · ${app.design.mode === 'model' ? '모범(' + METHOD_NAME[app.design.method].replace(' 방식', '') + ')' : '내 설계'} · ${app.design.stage === 'app' ? '응용 동작' : '기본 동작'}` : app.view === 'fix' ? '정정 도면 · 바뀐 곳 초록 표시' : app.view === 'prac' ? '오류 연습 · 무작위 오류 ' + app.prac.changes.length + '개' : app.view === 'app' ? (P.kind === 'pneu' ? '응용 동작 · 바뀐 곳 보라색 표시' : '응용 동작 · 전기 회로는 정정 도면과 같음') : (P.errors.length ? '문제 도면 · 오류 ' + P.errors.length + '곳' : '문제 도면 · 오류 없음');
   $('#errToggleWrap').hidden = app.view !== 'prob';
   $('#editToggleWrap').hidden = app.view === 'fix' || app.view === 'app' || app.view === 'wire' || app.view === 'design';
   const tab = $('#appTab'); tab.disabled = !P.app; tab.title = P.app ? '' : '이 문제는 응용 동작이 없어요';
@@ -1497,15 +1497,21 @@ function updatePbExtra() {
    · 내 설계: 줄마다 "접점 식 → 출력", 바로 도면 · 시뮬레이터로 확인 → 그 회로로 배선 연습
    ====================================================================== */
 const DES = E.DESIGN;
-app.design = { stage: 'basic', mode: 'model', rungs: [], sel: 0, cur: 0, ab: 'a', undo: [], check: null, live: null, D: null, model: {}, sheetKey: '', liveTok: 0 };
+app.design = { stage: 'basic', mode: 'model', method: 'group', rungs: [], sel: 0, cur: 0, ab: 'a', undo: [], check: null, live: null, D: null, model: {}, sheetKey: '', liveTok: 0 };
+const METHOD_NAME = { group: '묶음 방식', step: '단계 방식' };
 const dMeta = () => ({ tsec: app.P.tsec || 3, cpre: app.P.cpre || 3 });
 function myAll() { const v = store.get('design.' + app.P.key, {}); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
 function myRungs(stage) { return DES.cleanRungs(myAll()[stage]); }
 function saveMine() { const all = myAll(); all[app.design.stage] = app.design.rungs; store.set('design.' + app.P.key, all); }
 function modelOf(stage) {
-  const k = app.P.key + '.' + stage, d = app.design;
-  if (!d.model[k]) d.model[k] = DES.modelDesign(app.P, stage);
+  const d = app.design, k = app.P.key + '.' + stage + '.' + d.method;
+  if (!d.model[k]) d.model[k] = DES.modelDesign(app.P, stage, d.method);
   return d.model[k];
+}
+function setDMethod(k) {
+  const d = app.design; if (d.method === k) return;
+  d.method = k; store.set('dmethod', k); d.check = null; d.live = null; d.hl = null;
+  rebuild();
 }
 function designRungs() { const d = app.design; return d.mode === 'model' ? modelOf(d.stage).rungs : d.rungs; }
 /* 내 설계가 배선 연습에 쓸 만한지 (식 · 이름 · 접점 수에 틀린 곳이 없음) */
@@ -1520,6 +1526,7 @@ function setDesignProblem(P) {
   const d = app.design, sts = DES.designStages(P), st = store.get('dstage.' + P.key, 'basic');
   d.stage = sts.includes(st) ? st : 'basic';
   d.mode = store.get('dmode', 'model') === 'mine' ? 'mine' : 'model';
+  d.method = store.get('dmethod', 'group') === 'step' ? 'step' : 'group';
   d.rungs = myRungs(d.stage); d.sel = 0; d.cur = d.rungs.length ? d.rungs[0].t.length : 0; d.undo = []; d.check = null; d.live = null; d.sheetKey = '';
 }
 function setDStage(k) {
@@ -1539,7 +1546,7 @@ const outLabel = o => (/R$/.test(o) ? o.slice(0, -1) + ' 리셋' : o);
 /* ---------- 시트: 줄 목록 + 접점 팔레트 ---------- */
 function renderDesignSheet() {
   const d = app.design, P = app.P, body = $('#dBody');
-  const key = P.key + '|' + d.stage + '|' + d.mode;
+  const key = P.key + '|' + d.stage + '|' + d.mode + '|' + d.method;
   if (d.sheetKey === key && $('#dList')) { renderDesignList(); refreshPalette(); return; }
   d.sheetKey = key; clear(body);
   const pal = DES.palette(P, d.stage);
@@ -1553,10 +1560,17 @@ function renderDesignSheet() {
   const mg = h('div', 'seg dseg'); mg.setAttribute('role', 'group'); mg.setAttribute('aria-label', '보기');
   for (const [k, l] of [['model', '모범 재설계'], ['mine', '내 설계']]) { const b = h('button', d.mode === k ? 'on' : '', l); b.onclick = () => setDMode(k); mg.appendChild(b); }
   head.appendChild(mg);
+  if (d.mode === 'model') {
+    const xg = h('div', 'seg dseg'); xg.setAttribute('role', 'group'); xg.setAttribute('aria-label', '설계 방식');
+    for (const k of ['group', 'step']) { const b = h('button', d.method === k ? 'on' : '', METHOD_NAME[k]); b.title = k === 'group' ? '같은 실린더가 두 번 움직이기 전에 묶음으로 나누고, 묶음 첫 릴레이만 자기유지' : '단계마다 자기유지 릴레이, 사이클 끝에 한꺼번에 리셋'; b.onclick = () => setDMethod(k); xg.appendChild(b); }
+    head.appendChild(xg);
+  }
   const cnt = h('span', 'dcount'); cnt.id = 'dCount'; head.appendChild(cnt);
   body.appendChild(head);
   const intro = d.mode === 'model'
-    ? `주어진 릴레이 ${pal.limit}개 안에서 단계 릴레이 방식으로 새로 짠 회로예요. 오른쪽 "설계 순서"를 따라가면 같은 방법으로 직접 짤 수 있어요.`
+    ? (d.method === 'group'
+      ? `주어진 릴레이 ${pal.limit}개 안에서 묶음 방식으로 새로 짠 회로예요. 같은 실린더가 두 번 움직이기 전에 묶음을 나누고, 묶음 첫 릴레이만 자기유지 · 다음 묶음 릴레이 b접점으로 끊어요(마지막 묶음은 끝 센서 b접점). 오른쪽 "설계 순서"를 따라가면 직접 짤 수 있어요.`
+      : `주어진 릴레이 ${pal.limit}개 안에서 단계 방식으로 새로 짠 회로예요. 단계마다 자기유지 릴레이를 두고, 사이클이 끝나면 K1을 끊어 한꺼번에 리셋해요. 오른쪽 "설계 순서"를 따라가면 직접 짤 수 있어요.`)
     : `줄마다 "접점 → 출력"을 만들어요. 줄을 고르고 아래 버튼으로 커서 자리에 접점을 넣어요 — 직렬은 이어서, 병렬은 ( A ‖ B ). 바뀔 때마다 아래 도면이 바로 다시 그려지고 PB1로 돌려 볼 수 있어요.`;
   body.appendChild(h('p', 'dnote', intro + (P.kind !== 'pneu' && P.app ? ' 유압 응용은 유압 회로만 바뀌어서 전기 회로는 이 설계를 그대로 써요.' : '')));
   const list = h('div', 'dlist'); list.id = 'dList'; body.appendChild(list);
@@ -1810,7 +1824,7 @@ function deviceBox(PV) {
 }
 function designSide(body, title) {
   const d = app.design, P = app.P, mine = d.mode === 'mine';
-  title.textContent = mine ? '내 설계 검사' : '설계 순서 · 모범 재설계';
+  title.textContent = mine ? '내 설계 검사' : `설계 순서 · 모범 재설계 (${METHOD_NAME[d.method]})`;
   const fl = h('p', 'dflash'); fl.id = 'dFlash'; fl.hidden = true; body.appendChild(fl);
   const row = h('div', 'wrow');
   const lbl = d.stage === 'app' ? '응용 동작 확인' : '동작 확인 (PB1 2회)';
@@ -1830,14 +1844,18 @@ function designSide(body, title) {
         const tb = h('table', 'dtab'), tr0 = h('tr');
         for (const c of ['단계', '켜는 조건', '동작', '끝 확인']) tr0.appendChild(h('th', null, c));
         tb.appendChild(tr0);
-        for (const r of s.table) { const tr = h('tr'); tr.appendChild(h('td', 'mono', r.relay)); tr.appendChild(h('td', null, r.on)); tr.appendChild(h('td', 'mono', r.act)); tr.appendChild(h('td', null, r.end)); tb.appendChild(tr); }
+        let lastG = 0;
+        for (const r of s.table) {
+          if (r.grp && r.grp !== lastG) { lastG = r.grp; const g = h('tr', 'gsep'), td = h('td', null, `묶음 ${r.grp}`); td.colSpan = 4; g.appendChild(td); tb.appendChild(g); }
+          const tr = h('tr' , r.head ? 'ghead' : null); tr.appendChild(h('td', 'mono', r.relay)); tr.appendChild(h('td', null, r.on)); tr.appendChild(h('td', 'mono', r.act)); tr.appendChild(h('td', null, r.end)); tb.appendChild(tr);
+        }
         sec.appendChild(tb);
       }
       const ul = h('ul'); for (const p of s.p) ul.appendChild(h('li', null, p)); sec.appendChild(ul);
       body.appendChild(sec);
     });
     body.appendChild(deviceBox(DES.stagePV(P, d.stage)));
-    body.appendChild(h('p', 'note sm', '단계 릴레이 방식은 여러 설계 방법 중 하나예요. 변위단계선도대로 2회 이상 움직이고 릴레이 수 안이면 다른 방법도 돼요 — "내 설계"에서 직접 짜서 확인해 보세요.'));
+    body.appendChild(h('p', 'note sm', `${METHOD_NAME[d.method]}은 여러 설계 방법 중 하나예요(위에서 ${d.method === 'group' ? '단계 방식' : '묶음 방식'}으로 바꿔 볼 수 있어요). 변위단계선도대로 2회 이상 움직이고 릴레이 수 안이면 다른 방법도 돼요 — "내 설계"에서 직접 짜서 확인해 보세요.`));
   }
   renderDesignCheck();
   if (mine) scheduleLive();
@@ -1934,11 +1952,11 @@ app.wire = { target: 'fix', wires: [], tubes: [], undo: [], sel: null, selP: nul
 const WP = { svg: null };
 /* 기본 → 응용을 한 배선에서 이어 하므로 선 · 관 · 설정값은 단계와 상관없이 문제마다 하나 */
 /* 기준 회로: draw = 도면(정정 · 응용), model = 모범 재설계, mine = 내 설계. 선과 통과 기록은 기준 회로마다 따로 */
-const refSfx = () => (app.wire.ref === 'model' ? '.m' : app.wire.ref === 'mine' ? '.u' : '');
+const refSfx = () => (app.wire.ref === 'model' ? (app.design.method === 'step' ? '.m' : '.mg') : app.wire.ref === 'mine' ? '.u' : '');
 function wireKey() { return 'wireS.' + app.P.key + refSfx(); }
 function passKey() { return 'passS.' + app.P.key + refSfx(); }
-function refName() { const w = app.wire, isApp = w.target === 'app' && app.P.app; return w.ref === 'model' ? '모범 재설계' + (isApp ? ' (응용)' : ' (기본)') : w.ref === 'mine' ? '내 설계' + (isApp ? ' (응용)' : ' (기본)') : (isApp ? '응용 회로' : '정정 도면'); }
-function refWord() { return app.wire.ref === 'model' ? '모범 재설계' : app.wire.ref === 'mine' ? '내 설계' : '정정 도면'; }
+function refName() { const w = app.wire, isApp = w.target === 'app' && app.P.app; return w.ref === 'model' ? `모범 재설계 ${METHOD_NAME[app.design.method]}` + (isApp ? ' (응용)' : ' (기본)') : w.ref === 'mine' ? '내 설계' + (isApp ? ' (응용)' : ' (기본)') : (isApp ? '응용 회로' : '정정 도면'); }
+function refWord() { return app.wire.ref === 'model' ? `모범 재설계(${METHOD_NAME[app.design.method]})` : app.wire.ref === 'mine' ? '내 설계' : '정정 도면'; }
 /* 내 설계 기준인데 설계가 비었거나 틀렸으면 도면 기준으로 (true = 바꿨으니 다시 그리기) */
 function wireRefSanity() {
   const w = app.wire, P = app.P;
