@@ -121,6 +121,17 @@ let mapX = x => x;
 function renderLadder(svg, net, P, opt) {
   clear(svg);
   LM = opt.rail === 'circle' ? 66 : 46;
+  if (!net.cols.length) {   // 재설계: 아직 줄이 없음
+    mapX = x => x;
+    const W = 760, Hh = Math.ceil(Yp(E.H) + 38);
+    svg.setAttribute('viewBox', `0 0 ${W} ${Hh}`); svg.setAttribute('width', W); svg.setAttribute('height', Hh);
+    svg.style.width = '100%'; svg.style.maxWidth = W + 'px'; svg.style.minWidth = ''; svg.style.height = 'auto';
+    const g = S('g', null, svg);
+    S('line', { class: 'w', x1: 40, y1: Yp(0), x2: W - 40, y2: Yp(0) }, g); S('line', { class: 'w', x1: 40, y1: Yp(E.H), x2: W - 40, y2: Yp(E.H) }, g);
+    T(g, 44, Yp(0) - 9, '+24V', 'rail-lbl'); T(g, 44, Yp(E.H) - 9, '0V', 'rail-lbl');
+    T(g, W / 2, Hh / 2, '줄을 추가하면 여기에 도면이 그려져요', 'emptymsg', 'middle');
+    return { svg, items: [], wires: [], dotEls: [], gM: S('g', null, svg), byName: {}, colNo: {}, W, H: Hh };
+  }
   // 솔레노이드 줄 오른쪽에는 밸브 기호 자리가 필요해서 간격을 넓힘 (표시용 좌표만)
   // 코일·솔레노이드가 있는 줄끼리는 이름표가 겹치지 않게 최소 간격을 둠 (솔레노이드 오른쪽에는 밸브 기호 자리)
   const loads = net.cols.map(c => ({ x: c.x, sol: c.els.some(e => e.type === 'sol'), coil: c.els.some(e => COILISH(e.type)) })).filter(c => c.sol || c.coil).sort((a, b) => a.x - b.x);
@@ -784,12 +795,13 @@ const app = {
 
 /* 지금 보기에서 쓰는 문제 정의 (응용 보기에서는 밸브 등이 바뀐 액추에이터) */
 function viewProblem(P, view) {
-  if ((view === 'app' || (view === 'wire' && app.wire && app.wire.target === 'app')) && P.app) return Object.assign({}, P, { acts: P.app.acts || P.acts, isApp: true });
+  if ((view === 'app' || (view === 'wire' && app.wire && app.wire.target === 'app') || (view === 'design' && app.design && app.design.stage === 'app')) && P.app) return Object.assign({}, P, { acts: P.app.acts || P.acts, isApp: true });
   return P;
 }
 function viewDef() {
   const P = app.P;
   if (app.view === 'wire') return { def: wireDef(), marks: {} };
+  if (app.view === 'design') { const D = DES.designDef(designRungs(), dMeta()); app.design.D = D; return { def: D.def, marks: {} }; }
   if (app.view === 'app') return { def: P.app.ladder ? E.normalizeDef(P.app.ladder) : E.applyPatches(P.ladder, P.fix).def, marks: {} };
   if (app.view === 'fix') return { def: E.applyPatches(P.ladder, P.fix).def, marks: E.applyPatches(P.ladder, P.fix).marks };
   if (app.view === 'prac') return { def: app.prac.def, marks: {} };
@@ -798,7 +810,7 @@ function viewDef() {
 
 function buildProblem(key, view) {
   const P = PROBLEMS.find(p => p.key === key) || PROBLEMS[0];
-  if (app.P !== P) { app.P = P; app.def0 = E.normalizeDef(P.ladder); app.edits = {}; app.prac = null; app.wire.target = P.app ? store.get('stage.' + P.key, 'fix') : 'fix'; }
+  if (app.P !== P) { app.P = P; app.def0 = E.normalizeDef(P.ladder); app.edits = {}; app.prac = null; app.wire.target = P.app ? store.get('stage.' + P.key, 'fix') : 'fix'; app.wire.ref = store.get('wref.' + P.key, 'draw'); setDesignProblem(P); }
   app.view = view || app.view;
   if (app.view === 'app' && !P.app) app.view = 'fix';
   if (app.view === 'prac' && !app.prac) newPractice();
@@ -815,10 +827,11 @@ function rebuild(keepSim) {
   app.def = vd.def;
   let net;
   try { net = E.buildNet(app.def); } catch (err) { console.error(err); return; }
+  const wv = app.view === 'wire', dv = app.view === 'design';
+  if (wv && wireRefSanity()) { rebuild(keepSim); return; }
   const PV = app.PV = viewProblem(P, app.view);
-  const wv = app.view === 'wire';
-  $('#sheetWire').hidden = !wv;
-  document.body.classList.toggle('wiremode', wv);
+  $('#sheetWire').hidden = !wv; $('#sheetDesign').hidden = !dv;
+  document.body.classList.toggle('wiremode', wv); document.body.classList.toggle('designmode', dv);
   if (wv) setupWire(PV, app.def);
   $('#fluidBadge').hidden = !wv; $('#tnoWrap').hidden = !wv;
   $('#fluidNote').textContent = wv ? (app.wire.panel.air ? (app.wire.panel.air.medium === 'oil' ? '꽂은 선·호스대로 움직여요 — 호스를 잘못 꽂으면 여기서도 도면과 다르게 움직여요 · 실린더·모터·밸브를 누르면 꽂을 커플러를 보여줘요' : '꽂은 선·관대로 움직여요 — 관을 잘못 꽂으면 여기서도 도면과 다르게 움직여요 · 실린더·밸브를 누르면 꽂을 포트를 보여줘요') : '꽂은 선대로 움직여요 — PB1(①PBS-1)을 누르면 여기서 실린더·모터 동작을 봐요') : FLUID_NOTE;
@@ -826,6 +839,7 @@ function rebuild(keepSim) {
   app.sim = wv ? new E.Sim(PV, wireSimDef()) : new E.Sim(PV, app.def);
   app.L = renderLadder($('#ladderSvg'), wv ? net : app.sim.net, PV, { rail: P.rail, a1a2: P.a1a2, ghosts: app.view === 'fix', appMarks: app.view === 'app' || (wv && app.wire.target === 'app') });
   if (wv) annotateLadder();
+  if (dv) { renderDesignSheet(); designMark(); }
   app.F = renderFluid($('#fluidSvg'), PV);
   app.St = renderStep($('#stepSvg'), PV);
   pbExtraUI();
@@ -848,10 +862,10 @@ function headerUI() {
   $('#probSel').value = P.key;
   document.querySelectorAll('.modes button').forEach(b => b.setAttribute('aria-selected', b.dataset.view === app.view ? 'true' : 'false'));
   const badge = $('#viewBadge');
-  badge.className = 'badge' + (app.view === 'fix' ? ' ok' : app.view === 'prac' ? ' prac' : app.view === 'app' ? ' ap' : app.view === 'wire' ? ' wv' : '');
-  badge.textContent = app.view === 'wire' ? (app.wire.target === 'app' ? '배선 연습 기준 · 응용 회로' : '배선 연습 기준 · 정정 도면') : app.view === 'fix' ? '정정 도면 · 바뀐 곳 초록 표시' : app.view === 'prac' ? '오류 연습 · 무작위 오류 ' + app.prac.changes.length + '개' : app.view === 'app' ? (P.kind === 'pneu' ? '응용 동작 · 바뀐 곳 보라색 표시' : '응용 동작 · 전기 회로는 정정 도면과 같음') : (P.errors.length ? '문제 도면 · 오류 ' + P.errors.length + '곳' : '문제 도면 · 오류 없음');
+  badge.className = 'badge' + (app.view === 'fix' ? ' ok' : app.view === 'prac' ? ' prac' : app.view === 'app' ? ' ap' : app.view === 'wire' ? ' wv' : app.view === 'design' ? ' ds' : '');
+  badge.textContent = app.view === 'wire' ? '배선 연습 기준 · ' + refName() : app.view === 'design' ? `재설계 · ${app.design.mode === 'model' ? '모범' : '내 설계'} · ${app.design.stage === 'app' ? '응용 동작' : '기본 동작'}` : app.view === 'fix' ? '정정 도면 · 바뀐 곳 초록 표시' : app.view === 'prac' ? '오류 연습 · 무작위 오류 ' + app.prac.changes.length + '개' : app.view === 'app' ? (P.kind === 'pneu' ? '응용 동작 · 바뀐 곳 보라색 표시' : '응용 동작 · 전기 회로는 정정 도면과 같음') : (P.errors.length ? '문제 도면 · 오류 ' + P.errors.length + '곳' : '문제 도면 · 오류 없음');
   $('#errToggleWrap').hidden = app.view !== 'prob';
-  $('#editToggleWrap').hidden = app.view === 'fix' || app.view === 'app' || app.view === 'wire';
+  $('#editToggleWrap').hidden = app.view === 'fix' || app.view === 'app' || app.view === 'wire' || app.view === 'design';
   const tab = $('#appTab'); tab.disabled = !P.app; tab.title = P.app ? '' : '이 문제는 응용 동작이 없어요';
   $('#errToggle').checked = app.showErr;
   $('#editToggle').checked = canEdit();
@@ -914,6 +928,7 @@ function errPanel() {
   if (app.view === 'prac') { title.textContent = '오류 연습'; pracPanel(body); return; }
   if (app.view === 'app') { appPanel(body, title); return; }
   if (app.view === 'wire') { wirePanel(body, title); return; }
+  if (app.view === 'design') { designSide(body, title); return; }
   title.textContent = app.view === 'fix' ? '정정한 곳 (' + P.errors.length + ')' : '오류 해설 (' + P.errors.length + ')';
   const rb = readBox(P);
   if (rb) body.appendChild(rb);
@@ -939,7 +954,10 @@ function errPanel() {
     if (app.view === 'prob') {
       const b = h('button', 'btn', '정정 도면으로 돌려보기'); b.style.marginTop = '9px';
       b.onclick = () => buildProblem(P.key, 'fix'); body.appendChild(b);
-    } else body.appendChild(h('p', 'note', '정정 도면은 변위단계선도를 만족하도록 고친 한 가지 예예요. 릴레이 개수는 그대로이고, 같은 동작을 하면 다른 방법으로 고쳐도 돼요.'));
+    } else {
+      body.appendChild(h('p', 'note', '정정 도면은 변위단계선도를 만족하도록 고친 한 가지 예예요. 릴레이 개수는 그대로이고, 같은 동작을 하면 다른 방법으로 고쳐도 돼요. 같은 릴레이 개수로 처음부터 새로 짜 보려면 재설계로 가요.'));
+      const b = h('button', 'btn sm', '재설계로 새로 짜 보기 →'); b.style.marginTop = '6px'; b.onclick = () => buildProblem(P.key, 'design'); body.appendChild(b);
+    }
   }
   if (P.apply && P.apply.length) {
     const ap = h('div', 'applist');
@@ -1153,6 +1171,7 @@ function bindLadder() {
         if (canEdit() && ['no', 'nc', 'lsno', 'lsnc', 'coil', 'sol'].includes(it.e.type)) openEdit(it, ev);
         else if (canEdit() && it.e.type === 'sen') openSensorInfo(it, ev);
         else if (app.view === 'wire') { setXref(name, true); wireRefClick(it, ev); }
+        else if (app.view === 'design') { setXref(app.hoverName === name ? null : name, true); designLadderClick(it); }
         else setXref(app.hoverName === name ? null : name, true);
       });
     }
@@ -1445,7 +1464,7 @@ function bindPBX(el, name) {
   pbx[name] = { el, up };
 }
 function pbExtraUI() {
-  const sim = app.sim, on = (app.view === 'app' || (app.view === 'wire' && app.wire.target === 'app')) && sim.pb.PB2 !== undefined;
+  const sim = app.sim, on = (app.view === 'app' || (app.view === 'wire' && app.wire.target === 'app') || (app.view === 'design' && app.design.stage === 'app')) && sim.pb.PB2 !== undefined;
   $('#pbExtra').hidden = !on;
   for (const k in pbx) pbx[k].el.classList.remove('down');
   if (!on) return;
@@ -1473,6 +1492,440 @@ function updatePbExtra() {
 }
 
 /* ======================================================================
+   재설계 — 릴레이 개수는 그대로 두고 전기 회로를 새로 짜기
+   · 모범 재설계(단계 릴레이 방식) + 설계 순서
+   · 내 설계: 줄마다 "접점 식 → 출력", 바로 도면 · 시뮬레이터로 확인 → 그 회로로 배선 연습
+   ====================================================================== */
+const DES = E.DESIGN;
+app.design = { stage: 'basic', mode: 'model', rungs: [], sel: 0, cur: 0, ab: 'a', undo: [], check: null, live: null, D: null, model: {}, sheetKey: '', liveTok: 0 };
+const dMeta = () => ({ tsec: app.P.tsec || 3, cpre: app.P.cpre || 3 });
+function myAll() { const v = store.get('design.' + app.P.key, {}); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
+function myRungs(stage) { return DES.cleanRungs(myAll()[stage]); }
+function saveMine() { const all = myAll(); all[app.design.stage] = app.design.rungs; store.set('design.' + app.P.key, all); }
+function modelOf(stage) {
+  const k = app.P.key + '.' + stage, d = app.design;
+  if (!d.model[k]) d.model[k] = DES.modelDesign(app.P, stage);
+  return d.model[k];
+}
+function designRungs() { const d = app.design; return d.mode === 'model' ? modelOf(d.stage).rungs : d.rungs; }
+/* 내 설계가 배선 연습에 쓸 만한지 (식 · 이름 · 접점 수에 틀린 곳이 없음) */
+const mineOkCache = new Map();
+function mineOk(stage) {
+  const r = myRungs(stage); if (!r.length) return false;
+  const k = app.P.key + '|' + stage + '|' + JSON.stringify(r);
+  if (!mineOkCache.has(k)) { let ok = false; try { ok = !DES.checkDesign(app.P, stage, r, { noSim: true }).errors.length; } catch (e) { console.error(e); } mineOkCache.set(k, ok); }
+  return mineOkCache.get(k);
+}
+function setDesignProblem(P) {
+  const d = app.design, sts = DES.designStages(P), st = store.get('dstage.' + P.key, 'basic');
+  d.stage = sts.includes(st) ? st : 'basic';
+  d.mode = store.get('dmode', 'model') === 'mine' ? 'mine' : 'model';
+  d.rungs = myRungs(d.stage); d.sel = 0; d.cur = d.rungs.length ? d.rungs[0].t.length : 0; d.undo = []; d.check = null; d.live = null; d.sheetKey = '';
+}
+function setDStage(k) {
+  const d = app.design; if (d.stage === k) return;
+  d.stage = k; store.set('dstage.' + app.P.key, k);
+  d.rungs = myRungs(k); d.sel = 0; d.cur = d.rungs.length ? d.rungs[0].t.length : 0; d.undo = []; d.check = null; d.live = null;
+  rebuild();
+}
+function setDMode(k) {
+  const d = app.design; if (d.mode === k) return;
+  d.mode = k; store.set('dmode', k); d.check = null; d.live = null;
+  rebuild();
+}
+const relaysIn = rungs => { const s = new Set(); for (const r of rungs) { for (const t of r.t) if (/^\/?K\d+$/.test(t)) s.add(t.replace('/', '')); for (const o of r.o) if (/^K\d+$/.test(o)) s.add(o); } return [...s]; };
+const outLabel = o => (/R$/.test(o) ? o.slice(0, -1) + ' 리셋' : o);
+
+/* ---------- 시트: 줄 목록 + 접점 팔레트 ---------- */
+function renderDesignSheet() {
+  const d = app.design, P = app.P, body = $('#dBody');
+  const key = P.key + '|' + d.stage + '|' + d.mode;
+  if (d.sheetKey === key && $('#dList')) { renderDesignList(); refreshPalette(); return; }
+  d.sheetKey = key; clear(body);
+  const pal = DES.palette(P, d.stage);
+  const head = h('div', 'dhead');
+  const sts = DES.designStages(P);
+  if (sts.length > 1) {
+    const sg = h('div', 'seg dseg'); sg.setAttribute('role', 'group'); sg.setAttribute('aria-label', '단계');
+    for (const k of sts) { const b = h('button', d.stage === k ? 'on' : '', k === 'app' ? '② 응용 동작' : '① 기본 동작'); b.onclick = () => setDStage(k); sg.appendChild(b); }
+    head.appendChild(sg);
+  }
+  const mg = h('div', 'seg dseg'); mg.setAttribute('role', 'group'); mg.setAttribute('aria-label', '보기');
+  for (const [k, l] of [['model', '모범 재설계'], ['mine', '내 설계']]) { const b = h('button', d.mode === k ? 'on' : '', l); b.onclick = () => setDMode(k); mg.appendChild(b); }
+  head.appendChild(mg);
+  const cnt = h('span', 'dcount'); cnt.id = 'dCount'; head.appendChild(cnt);
+  body.appendChild(head);
+  const intro = d.mode === 'model'
+    ? `주어진 릴레이 ${pal.limit}개 안에서 단계 릴레이 방식으로 새로 짠 회로예요. 오른쪽 "설계 순서"를 따라가면 같은 방법으로 직접 짤 수 있어요.`
+    : `줄마다 "접점 → 출력"을 만들어요. 줄을 고르고 아래 버튼으로 커서 자리에 접점을 넣어요 — 직렬은 이어서, 병렬은 ( A ‖ B ). 바뀔 때마다 아래 도면이 바로 다시 그려지고 PB1로 돌려 볼 수 있어요.`;
+  body.appendChild(h('p', 'dnote', intro + (P.kind !== 'pneu' && P.app ? ' 유압 응용은 유압 회로만 바뀌어서 전기 회로는 이 설계를 그대로 써요.' : '')));
+  const list = h('div', 'dlist'); list.id = 'dList'; body.appendChild(list);
+  if (d.mode === 'mine') {
+    const tools = h('div', 'dtools');
+    const add = h('button', 'btn sm lt dmain', '+ 줄 추가'); add.onclick = addRung; tools.appendChild(add);
+    const un = h('button', 'btn sm lt', '되돌리기'); un.id = 'dUndo'; un.onclick = dUndo; tools.appendChild(un);
+    const ld = h('button', 'btn sm lt'); twoStep(ld, '모범 불러오기', '한 번 더 누르면 지금 설계를 모범으로 바꿔요', copyModelToMine); tools.appendChild(ld);
+    const cl = h('button', 'btn sm lt'); twoStep(cl, '모두 지우기', '한 번 더 누르면 줄을 모두 지워요', () => dEdit(() => { d.rungs = []; d.sel = 0; d.cur = 0; })); tools.appendChild(cl);
+    body.appendChild(tools);
+    body.appendChild(paletteEl(pal));
+  } else {
+    const tools = h('div', 'dtools');
+    const cp = h('button', 'btn sm lt dmain', '내 설계로 가져와서 고치기 →'); cp.onclick = () => { copyModelToMine(true); }; tools.appendChild(cp);
+    body.appendChild(tools);
+  }
+  renderDesignList();
+  refreshPalette();
+}
+function renderDesignList() {
+  const d = app.design, list = $('#dList'); if (!list) return;
+  clear(list);
+  const rungs = designRungs(), D = d.D;
+  const errAt = {}; for (const e of (D ? D.errors : [])) (errAt[e.ri] = errAt[e.ri] || []).push(e);
+  const meta = d.mode === 'model' ? modelOf(d.stage).meta : null;
+  rungs.forEach((r, ri) => list.appendChild(rungRow(r, ri, errAt[ri], meta && meta[ri])));
+  if (!rungs.length) list.appendChild(h('p', 'dempty', '아직 줄이 없어요. "+ 줄 추가"를 누르고 아래 버튼으로 접점과 출력을 넣어요. "모범 불러오기"로 모범 재설계를 가져와서 고쳐도 돼요.'));
+  const pal = DES.palette(app.P, d.stage), used = relaysIn(rungs);
+  const c = $('#dCount'); if (c) { c.textContent = `릴레이 ${used.length} / ${pal.limit}개`; c.classList.toggle('over', used.length > pal.limit); }
+  const un = $('#dUndo'); if (un) un.disabled = !d.undo.length;
+}
+function tokChip(t) {
+  if (t === '(' || t === ')') return h('span', 'tk dst', t);
+  if (t === '|') return h('span', 'tk dst dpar', '‖');
+  const b = t[0] === '/', n = b ? t.slice(1) : t;
+  const cls = /^PB/.test(n) ? 'dpb' : /^LS/.test(n) ? 'dls' : /^S\d/.test(n) ? 'dsen' : /^[TC]\d/.test(n) ? 'dtc' : 'dk';
+  const c = h('span', 'tk ' + cls + (b ? ' dbb' : ''));
+  c.appendChild(document.createTextNode(n));
+  c.appendChild(h('sub', null, b ? 'b' : 'a'));
+  if (/^(PB|S)\d/.test(n)) c.lastChild.remove();
+  c.title = n + (/^PB/.test(n) ? ' 누름버튼' : /^S\d/.test(n) ? ' 근접센서 출력' : b ? ' b접점' : ' a접점');
+  return c;
+}
+function rungRow(r, ri, errs, meta) {
+  const d = app.design, mine = d.mode === 'mine', on = mine && d.sel === ri;
+  const row = h('div', 'drung' + (on ? ' on' : '') + (errs ? ' bad' : ''));
+  row.dataset.ri = ri;
+  row.appendChild(h('span', 'dno', String(ri + 1)));
+  const ex = h('div', 'dexpr');
+  const curAt = on ? d.cur : -1;
+  r.t.forEach((t, i) => {
+    if (i === curAt) ex.appendChild(h('i', 'dcur'));
+    const c = tokChip(t);
+    if (mine) c.onclick = ev => { ev.stopPropagation(); selRung(ri, i + 1); };
+    ex.appendChild(c);
+  });
+  if (curAt === r.t.length) ex.appendChild(h('i', 'dcur'));
+  if (!r.t.length) ex.appendChild(h('span', 'dph', mine ? '접점 넣기' : ''));
+  if (mine) ex.onclick = ev => { if (ev.target === ex) selRung(ri, r.t.length); };
+  row.appendChild(ex);
+  row.appendChild(h('span', 'darr', '→'));
+  const outs = h('div', 'douts');
+  for (const o of r.o) {
+    const c = h('span', 'tk dout' + (/^Y/.test(o) ? ' dy' : /^K/.test(o) ? ' dk' : ' dtc'), outLabel(o));
+    if (mine) { c.title = '누르면 이 출력을 빼요'; c.onclick = ev => { ev.stopPropagation(); selRung(ri); toggleOut(o); }; }
+    outs.appendChild(c);
+  }
+  if (!r.o.length) outs.appendChild(h('span', 'dph', mine ? '출력 고르기' : ''));
+  row.appendChild(outs);
+  if (meta && meta.note) row.appendChild(h('span', 'dmeta', meta.note));
+  if (mine) {
+    const acts = h('span', 'dacts');
+    const mk = (txt, tip, dis, fn) => { const b = h('button', 'dib', txt); b.title = tip; b.setAttribute('aria-label', (ri + 1) + '번 줄 ' + tip); b.disabled = dis; b.onclick = ev => { ev.stopPropagation(); fn(); }; acts.appendChild(b); };
+    mk('▲', '위로', ri === 0, () => moveRung(ri, -1));
+    mk('▼', '아래로', ri === d.rungs.length - 1, () => moveRung(ri, 1));
+    mk('✕', '줄 지우기', false, () => delRung(ri));
+    row.appendChild(acts);
+    row.onclick = () => selRung(ri);
+  } else row.onclick = () => { app.design.hl = ri; designMark(); };
+  if (errs) for (const e of errs) row.appendChild(h('div', 'derr', e.msg));
+  return row;
+}
+function pk(label, cls, fn, tip) { const b = h('button', 'pk ' + (cls || ''), label); if (tip) b.title = tip; b.onclick = fn; return b; }
+function paletteEl(pal) {
+  const d = app.design, wrap = h('div', 'dpal'); wrap.id = 'dPal';
+  const cur = h('div', 'dcurrow'); cur.id = 'dCurRow'; wrap.appendChild(cur);
+  const r1 = h('div', 'dprow');
+  const ab = h('div', 'seg dab'); ab.id = 'dAB';
+  for (const [k, l] of [['a', 'a접점'], ['b', 'b접점']]) { const b = h('button', '', l); b.dataset.k = k; b.onclick = () => { d.ab = k; refreshPalette(); }; ab.appendChild(b); }
+  r1.appendChild(ab);
+  r1.appendChild(pk('(', 'dst', () => insTok('('), '묶음 시작'));
+  r1.appendChild(pk('‖', 'dst', () => insTok('|'), '병렬 (또는) — 키보드 |'));
+  r1.appendChild(pk(')', 'dst', () => insTok(')'), '묶음 끝'));
+  r1.appendChild(h('span', 'dsp'));
+  r1.appendChild(pk('◀', 'dic', () => moveCur(-1), '커서 왼쪽'));
+  r1.appendChild(pk('▶', 'dic', () => moveCur(1), '커서 오른쪽'));
+  r1.appendChild(pk('a↔b', 'dic', toggleAB, '커서 앞 접점을 a ↔ b로'));
+  r1.appendChild(pk('⌫', 'dic ddel', delTok, '커서 앞 지우기'));
+  wrap.appendChild(r1);
+  const r2 = h('div', 'dprow scr'); r2.appendChild(h('span', 'dpl', '접점'));
+  const grp = (names, cls) => { const g = h('span', 'dpg'); for (const n of names) { const b = pk(n, 'pc ' + cls, () => insTok(app.design.ab === 'b' && !/^(PB|S)\d/.test(n) ? '/' + n : n)); b.dataset.n = n; g.appendChild(b); } r2.appendChild(g); };
+  grp(pal.pbs, 'dpb'); grp(pal.relays, 'dk'); grp(pal.ls, 'dls'); if (pal.sen.length) grp(pal.sen, 'dsen');
+  if (pal.timer || pal.counter) grp([].concat(pal.timer ? ['T1'] : [], pal.counter ? ['C1'] : []), 'dtc');
+  wrap.appendChild(r2);
+  const r3 = h('div', 'dprow scr'); r3.appendChild(h('span', 'dpl', '출력'));
+  const og = (names, cls, lab) => { const g = h('span', 'dpg'); for (const n of names) { const b = pk(lab ? lab(n) : n, 'po ' + cls, () => toggleOut(n)); b.dataset.o = n; g.appendChild(b); } r3.appendChild(g); };
+  og(pal.relays, 'dk'); og(pal.sols, 'dy');
+  if (pal.timer || pal.counter) og([].concat(pal.timer ? ['T1'] : [], pal.counter ? ['C1', 'C1R'] : []), 'dtc', n => (n === 'C1R' ? 'C1 리셋' : n === 'C1' ? 'C1 세기' : 'T1 코일'));
+  wrap.appendChild(r3);
+  wrap.appendChild(h('p', 'dhint', '직렬은 차례로 넣고, 병렬은 ( 위 ‖ 아래 ) 로 묶어요 · 예: ( PB1 ‖ K1 ) K6b → K1 · 근접센서(S)는 a접점만, 리밋스위치 · 센서는 한 곳에만 · 키보드: ← → 커서, Backspace 지우기, ↑ ↓ 줄 이동'));
+  return wrap;
+}
+function refreshPalette() {
+  const d = app.design, wrap = $('#dPal'); if (!wrap) return;
+  // 지금 고치는 줄 (팔레트가 화면 아래에 붙어 있어도 보이게)
+  const cr = $('#dCurRow');
+  if (cr) {
+    clear(cr);
+    const r0 = d.rungs[d.sel];
+    if (!r0) cr.appendChild(h('span', 'dph', '"+ 줄 추가"를 누르거나 접점 버튼을 누르면 1번 줄이 생겨요'));
+    else {
+      cr.appendChild(h('b', 'dcn', (d.sel + 1) + '번 줄'));
+      const ex = h('span', 'dcx');
+      r0.t.forEach((t, i) => { if (i === d.cur) ex.appendChild(h('i', 'dcur')); const c = tokChip(t); c.onclick = () => selRung(d.sel, i + 1); ex.appendChild(c); });
+      if (d.cur >= r0.t.length) ex.appendChild(h('i', 'dcur'));
+      cr.appendChild(ex);
+      cr.appendChild(h('span', 'darr', '→'));
+      const os = h('span', 'dcx'); for (const o of r0.o) os.appendChild(h('span', 'tk dout' + (/^Y/.test(o) ? ' dy' : /^K/.test(o) ? ' dk' : ' dtc'), outLabel(o)));
+      if (!r0.o.length) os.appendChild(h('span', 'dph', '출력 없음'));
+      cr.appendChild(os);
+    }
+  }
+  wrap.querySelectorAll('#dAB button').forEach(b => b.classList.toggle('on', b.dataset.k === d.ab));
+  wrap.querySelectorAll('.pk.pc').forEach(b => {
+    const n = b.dataset.n, ab = d.ab === 'b' && !/^(PB|S)\d/.test(n);
+    b.classList.toggle('dbb', ab);
+    b.disabled = d.ab === 'b' && /^(PB|S)\d/.test(n);
+    b.title = n + (ab ? ' b접점 넣기' : /^S\d/.test(n) ? ' 근접센서 넣기' : ' a접점 넣기');
+  });
+  const r = d.rungs[d.sel];
+  const usedElse = new Set(); d.rungs.forEach((x, i) => { if (i !== d.sel) x.o.forEach(o => usedElse.add(o)); });
+  wrap.querySelectorAll('.pk.po').forEach(b => {
+    const o = b.dataset.o, on = !!(r && r.o.includes(o));
+    b.classList.toggle('on', on); b.classList.toggle('used', !on && usedElse.has(o));
+    b.title = on ? '누르면 이 줄에서 빼요' : usedElse.has(o) ? '다른 줄에서 이미 쓰는 출력이에요' : '이 줄의 출력으로';
+  });
+}
+
+/* ---------- 고치기 ---------- */
+function dEdit(fn) {
+  const d = app.design;
+  d.undo.push(JSON.stringify({ r: d.rungs, s: d.sel, c: d.cur })); if (d.undo.length > 80) d.undo.shift();
+  fn(); saveMine(); designChanged();
+}
+function curRung() { const d = app.design; return d.rungs[d.sel]; }
+function addRung() {
+  const d = app.design;
+  dEdit(() => { const at = d.rungs.length ? d.sel + 1 : 0; d.rungs.splice(at, 0, { t: [], o: [] }); d.sel = at; d.cur = 0; });
+  setTimeout(() => { const row = document.querySelector('#dList .drung.on'); if (row) row.scrollIntoView({ block: 'nearest' }); }, 30);
+}
+function insTok(t) {
+  const d = app.design; if (d.mode !== 'mine') return;
+  if (!d.rungs.length) { dEdit(() => { d.rungs.push({ t: [t], o: [] }); d.sel = 0; d.cur = 1; }); return; }
+  dEdit(() => { const r = curRung(); d.cur = Math.max(0, Math.min(r.t.length, d.cur)); r.t.splice(d.cur, 0, t); d.cur++; });
+}
+function delTok() { const d = app.design, r = curRung(); if (!r || d.cur <= 0) return; dEdit(() => { r.t.splice(d.cur - 1, 1); d.cur--; }); }
+function moveCur(k) { const d = app.design, r = curRung(); if (!r) return; d.cur = Math.max(0, Math.min(r.t.length, d.cur + k)); renderDesignList(); }
+function toggleAB() {
+  const d = app.design, r = curRung(); if (!r || d.cur <= 0) return;
+  const t = r.t[d.cur - 1]; if (t === '(' || t === '|' || t === ')') return;
+  const n = t[0] === '/' ? t.slice(1) : t;
+  if (/^(PB|S)\d/.test(n)) { dFlash(/^PB/.test(n) ? '누름버튼은 a접점(누르면 닫힘)으로만 써요.' : '근접센서는 감지하면 출력이 나오는 a접점만 있어요.'); return; }
+  dEdit(() => { r.t[d.cur - 1] = t[0] === '/' ? n : '/' + n; });
+}
+function toggleOut(o) {
+  const d = app.design; if (d.mode !== 'mine') return;
+  if (!d.rungs.length) { dEdit(() => { d.rungs.push({ t: [], o: [o] }); d.sel = 0; d.cur = 0; }); return; }
+  dEdit(() => { const r = curRung(), i = r.o.indexOf(o); if (i >= 0) r.o.splice(i, 1); else r.o.push(o); });
+}
+function selRung(ri, cur) {
+  const d = app.design; if (d.mode !== 'mine' || !d.rungs[ri]) return;
+  d.sel = ri; d.cur = cur != null ? cur : d.rungs[ri].t.length;
+  renderDesignList(); refreshPalette(); designMark();
+}
+function moveRung(ri, k) { const d = app.design, j = ri + k; if (j < 0 || j >= d.rungs.length) return; dEdit(() => { const [x] = d.rungs.splice(ri, 1); d.rungs.splice(j, 0, x); d.sel = j; }); }
+function delRung(ri) { const d = app.design; dEdit(() => { d.rungs.splice(ri, 1); d.sel = Math.max(0, Math.min(d.sel >= ri ? d.sel - (d.sel > ri ? 1 : 0) : d.sel, d.rungs.length - 1)); d.cur = d.rungs[d.sel] ? d.rungs[d.sel].t.length : 0; }); }
+function dUndo() { const d = app.design; if (!d.undo.length) return; const s = JSON.parse(d.undo.pop()); d.rungs = s.r; d.sel = s.s; d.cur = s.c; saveMine(); designChanged(); }
+function copyModelToMine(switchMode) {
+  const d = app.design, M = modelOf(d.stage), had = d.rungs.length > 0;
+  if (had) { d.undo.push(JSON.stringify({ r: d.rungs, s: d.sel, c: d.cur })); if (d.undo.length > 80) d.undo.shift(); }
+  d.rungs = JSON.parse(JSON.stringify(M.rungs)); d.sel = 0; d.cur = d.rungs[0].t.length;
+  saveMine();
+  if (switchMode === true) { d.mode = 'mine'; store.set('dmode', 'mine'); }
+  d.check = null; d.live = null;
+  rebuild();
+  dFlash(had ? '모범 재설계를 불러왔어요 — 원래 설계는 "되돌리기"로 다시 불러올 수 있어요.' : '모범 재설계를 불러왔어요. 줄을 골라서 고쳐 보세요.');
+}
+let dFlashT = 0;
+function dFlash(msg) {
+  const el = $('#dFlash'); if (!el) return;
+  el.textContent = msg; el.hidden = false; const my = ++dFlashT;
+  setTimeout(() => { if (my === dFlashT) el.hidden = true; }, 4200);
+}
+/* 설계가 바뀜: 도면 · 시뮬레이터 다시, 검사 결과는 지움 */
+function designChanged() {
+  const d = app.design; d.check = null; d.live = null;
+  rebuild();
+}
+
+/* ---------- 도면에서 고른 줄 표시 ---------- */
+function designMark() {
+  const svg = $('#ladderSvg'), old = svg.querySelector('.drungmark'); if (old) old.remove();
+  const d = app.design; if (app.view !== 'design' || !d.D) return;
+  const ri = d.mode === 'mine' ? d.sel : d.hl;
+  const sp = d.D.spans.find(s => s.ri === ri); if (!sp) return;
+  const x0 = X(sp.x0) - 34, x1 = X(sp.x1) + 30;
+  const r = S('rect', { class: 'drungmark', x: x0, y: Yp(0) - 6, width: x1 - x0, height: Yp(E.H) - Yp(0) + 12, rx: 8 });
+  svg.insertBefore(r, svg.firstChild);
+}
+function designLadderClick(it) {
+  const d = app.design, m = /^d(\d+)_/.exec(it.e.col || ''); if (!m) return;
+  const ri = +m[1];
+  if (d.mode === 'mine') selRung(ri);
+  else { d.hl = ri; designMark(); }
+  const row = document.querySelector(`#dList .drung[data-ri="${ri}"]`);
+  if (row) { row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 900); row.scrollIntoView({ block: 'nearest' }); }
+}
+
+/* ---------- 오른쪽: 설계 순서(모범) / 검사(내 설계) ---------- */
+function deviceBox(PV) {
+  const box = h('div', 'ddev');
+  box.appendChild(h('b', null, '기기 표'));
+  const ul = h('ul');
+  const VK = { '52s': '5/2 단동', '52d': '5/2 복동', '42s': '4/2 단동', '42d': '4/2 복동', '43': '4/3', '22': '2/2' };
+  for (const a of PV.acts) {
+    const v = a.valve, sols = [];
+    if (v.kind === '52s' || v.kind === '42s') sols.push(`${v.sol} ON = ${a.type === 'cyl' ? (v.onDir === 'ext' ? '전진' : '후진') : E.motorWord(v.onDir)}`);
+    else if (v.kind === '22') sols.push(`${v.sol} ON = 회전`);
+    else { sols.push(`${v.l} = ${a.type === 'cyl' ? (v.lDir === 'ext' ? '전진' : '후진') : E.motorWord(v.lDir)}`); sols.push(`${v.r} = ${a.type === 'cyl' ? (v.rDir === 'ext' ? '전진' : '후진') : E.motorWord(v.rDir)}`); }
+    if (a.supply) sols.push(`${a.supply.sol} 공급`);
+    const li = h('li');
+    li.appendChild(h('b', null, (a.type === 'cyl' ? '실린더 ' : '모터 ') + a.id));
+    const sens = a.type === 'cyl' ? ` · 후진 끝 ${a.sens[0]} · 전진 끝 ${a.sens[1]}` : '';
+    li.appendChild(document.createTextNode(`${sens} · ${VK[v.kind] || v.kind} 밸브 ${sols.join(', ')}`));
+    ul.appendChild(li);
+  }
+  box.appendChild(ul);
+  const pal = DES.palette(app.P, app.design.stage);
+  box.appendChild(h('p', 'note sm', `릴레이 K1~K${pal.limit} (${pal.limit}개 고정) · 릴레이 한 개에 c접점 4개 · 리밋스위치 c접점 1개 · 근접센서는 a(출력)만` + (pal.timer ? ' · 타이머 T1 3초(a 2 · b 2) · 카운터 C1 3회(c접점 1)' : '')));
+  return box;
+}
+function designSide(body, title) {
+  const d = app.design, P = app.P, mine = d.mode === 'mine';
+  title.textContent = mine ? '내 설계 검사' : '설계 순서 · 모범 재설계';
+  const fl = h('p', 'dflash'); fl.id = 'dFlash'; fl.hidden = true; body.appendChild(fl);
+  const row = h('div', 'wrow');
+  const lbl = d.stage === 'app' ? '응용 동작 확인' : '동작 확인 (PB1 2회)';
+  const bChk = h('button', 'btn primary', lbl); bChk.id = 'dCheck';
+  bChk.onclick = () => { bChk.disabled = true; bChk.textContent = '확인 중…'; setTimeout(() => { runDesignCheck(); bChk.disabled = false; bChk.textContent = lbl; }, 30); };
+  row.appendChild(bChk);
+  const bW = h('button', 'btn', '이 회로로 배선 연습 →'); bW.onclick = goWireWithDesign; row.appendChild(bW);
+  body.appendChild(row);
+  const res = h('div', 'dres'); res.id = 'dRes'; body.appendChild(res);
+  if (mine) body.appendChild(deviceBox(DES.stagePV(P, d.stage)));
+  if (!mine) {
+    const M = modelOf(d.stage);
+    M.explain.forEach((s, i) => {
+      const sec = h('div', 'dsec');
+      sec.appendChild(h('h3', null, (i + 1) + '. ' + s.h));
+      if (s.table) {
+        const tb = h('table', 'dtab'), tr0 = h('tr');
+        for (const c of ['단계', '켜는 조건', '동작', '끝 확인']) tr0.appendChild(h('th', null, c));
+        tb.appendChild(tr0);
+        for (const r of s.table) { const tr = h('tr'); tr.appendChild(h('td', 'mono', r.relay)); tr.appendChild(h('td', null, r.on)); tr.appendChild(h('td', 'mono', r.act)); tr.appendChild(h('td', null, r.end)); tb.appendChild(tr); }
+        sec.appendChild(tb);
+      }
+      const ul = h('ul'); for (const p of s.p) ul.appendChild(h('li', null, p)); sec.appendChild(ul);
+      body.appendChild(sec);
+    });
+    body.appendChild(deviceBox(DES.stagePV(P, d.stage)));
+    body.appendChild(h('p', 'note sm', '단계 릴레이 방식은 여러 설계 방법 중 하나예요. 변위단계선도대로 2회 이상 움직이고 릴레이 수 안이면 다른 방법도 돼요 — "내 설계"에서 직접 짜서 확인해 보세요.'));
+  }
+  renderDesignCheck();
+  if (mine) scheduleLive();
+}
+function scheduleLive() {
+  const d = app.design, my = ++d.liveTok;
+  setTimeout(() => {
+    if (my !== d.liveTok || app.view !== 'design' || d.mode !== 'mine' || d.check) return;
+    try { d.live = d.rungs.length ? DES.checkDesign(app.P, d.stage, d.rungs, { noSim: true }) : null; } catch (e) { console.error(e); d.live = null; }
+    renderDesignCheck();
+  }, 220);
+}
+function runDesignCheck() {
+  const d = app.design;
+  let r; try { r = DES.checkDesign(app.P, d.stage, designRungs()); } catch (e) { console.error(e); r = { errors: [{ ri: -1, msg: '확인 중 오류: ' + e.message }], warns: [], sim: null, ok: false }; }
+  d.check = r; d.live = r;
+  if (r.ok) { const ps = store.get('dpass.' + app.P.key, {}) || {}; ps[d.mode + '.' + d.stage] = true; store.set('dpass.' + app.P.key, ps); }
+  renderDesignCheck();
+}
+const MV = { ext: '+', ret: '-' };
+function groupText(g) { return Object.keys(g).map(id => (g[id] === 'ext' || g[id] === 'ret') ? id + MV[g[id]] : id + ' ' + E.motorWord(g[id])).join(' · '); }
+function renderDesignCheck() {
+  const d = app.design, box = $('#dRes'); if (!box) return;
+  clear(box);
+  const r = d.check || d.live;
+  const mine = d.mode === 'mine';
+  if (!r) { box.appendChild(h('p', 'note sm', mine ? (d.rungs.length ? '"동작 확인"을 누르면 PB1로 2회(응용은 PB1 · PB2 연속 · PB3 리셋까지) 돌려 보고 결과를 알려줘요.' : '줄을 추가해서 설계를 시작해요.') : '"동작 확인"을 누르면 모범 재설계를 돌려 봐요.')); return; }
+  const ul = h('ul', 'dchk');
+  const pick = ri => { if (ri >= 0 && mine) { selRung(ri); const row = document.querySelector(`#dList .drung[data-ri="${ri}"]`); if (row) row.scrollIntoView({ block: 'nearest' }); } };
+  for (const e of r.errors) { const li = h('li', 'bad', (e.ri >= 0 ? (e.ri + 1) + '번 줄: ' : '') + e.msg); if (e.ri >= 0) { li.classList.add('lk'); li.onclick = () => pick(e.ri); } ul.appendChild(li); }
+  for (const e of r.warns || []) { const li = h('li', 'warn', (e.ri >= 0 ? (e.ri + 1) + '번 줄: ' : '') + e.msg); if (e.ri >= 0) { li.classList.add('lk'); li.onclick = () => pick(e.ri); } ul.appendChild(li); }
+  const pal = DES.palette(app.P, d.stage);
+  if (r.relays) ul.appendChild(h('li', r.relays.length <= pal.limit ? 'ok' : 'bad', `릴레이 ${r.relays.length}개 사용 (${r.relays.join(' · ') || '없음'}) / 주어진 ${pal.limit}개`));
+  if (r.sim) {
+    if (r.sim.kind === 'app') for (const s of r.sim.steps) ul.appendChild(h('li', s.ok ? 'ok' : 'bad', s.text));
+    else {
+      const s = r.sim;
+      if (s.ok) ul.appendChild(h('li', 'ok', `PB1 → 변위단계선도대로 ${s.cycles}회 동작 · 처음 위치로 복귀`));
+      else {
+        const exp = s.expected || [], got = s.groups || [];
+        let i = 0; while (i < exp.length && i < got.length && groupText(exp[i]) === groupText(got[i])) i++;
+        const per = exp.length / 2 || 1, cyc = Math.floor(i / per) + 1, k = i % per + 1;
+        let why;
+        if (s.short) why = '단락 — +24V가 접점 없이 0V로 바로 이어졌어요';
+        else if (s.osc && s.osc.length) why = `${s.osc.join(' · ')} 발진 — 붙었다 떨어졌다를 반복해요(자기 b접점으로 자기를 끊는 줄 확인)`;
+        else if (i < exp.length && i < got.length) why = `${cyc}회째 ${k}번째 동작: 선도는 ${groupText(exp[i])}인데 ${groupText(got[i])}`;
+        else if (i < exp.length) why = `${cyc}회째 ${k}번째 동작(${groupText(exp[i])})이 일어나지 않아요` + (i === 0 ? ' — PB1로 시작이 안 돼요' : '');
+        else why = '선도에 없는 동작이 더 일어나요: ' + got.slice(exp.length, exp.length + 2).map(groupText).join(', ');
+        ul.appendChild(h('li', 'bad', why));
+        if (s.conflicts && s.conflicts.length) ul.appendChild(h('li', 'bad', `솔레노이드 양쪽이 같이 켜짐: ${s.conflicts.join(' · ')}`));
+        ul.appendChild(h('li', 'note', 'PB1을 눌러 직접 돌려 보면 멈춘 곳에서 "원인 따라가기"가 나와요.'));
+      }
+    }
+  } else if (!r.errors.length && mine) ul.appendChild(h('li', 'note', '식 · 개수는 문제없어요. "동작 확인"으로 돌려 보세요.'));
+  box.appendChild(ul);
+  if (d.check && d.check.ok) box.appendChild(h('p', 'dpass', mine ? '✓ 통과 — 주어진 릴레이로 변위단계선도대로 움직여요. 이 회로로 배선 연습을 해 보세요.' : '✓ 통과 — 모범 재설계가 변위단계선도대로 움직여요.'));
+}
+function goWireWithDesign() {
+  const d = app.design, P = app.P, ref = d.mode === 'model' ? 'model' : 'mine';
+  if (ref === 'mine') {
+    const r = d.rungs.length ? DES.checkDesign(P, d.stage, d.rungs, { noSim: true }) : null;
+    if (!r || r.errors.length) { d.live = r; renderDesignCheck(); dFlash('고칠 곳이 있어서 아직 배선 연습을 할 수 없어요 — 빨간 항목부터 고쳐요.'); return; }
+    if (d.stage === 'basic' && P.kind === 'pneu' && P.app && app.wire.target === 'app' && !mineOk('app')) app.wire.target = 'fix';
+  }
+  app.wire.ref = ref; store.set('wref.' + P.key, ref);
+  if (P.app) { app.wire.target = d.stage === 'app' ? 'app' : 'fix'; store.set('stage.' + P.key, app.wire.target); }
+  buildProblem(P.key, 'wire');
+  setTimeout(() => wireToast(`${ref === 'model' ? '모범 재설계' : '내 설계'}(${d.stage === 'app' ? '응용' : '기본'}) 기준으로 배선해요. 선은 기준 회로마다 따로 저장돼요(부품 · ${P.kind === 'hyd' ? '호스' : '관'}는 같이 써요).`, 6000), 60);
+}
+/* 키보드 (내 설계): ← → 커서 · Backspace/Delete 지우기 · ↑ ↓ 줄 · ( ) | · Ctrl+Z */
+function bindDesignKeys() {
+  document.addEventListener('keydown', ev => {
+    if (app.view !== 'design' || app.design.mode !== 'mine') return;
+    const tag = (ev.target && ev.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (!app.design.kbd || ev.altKey) return;   // 재설계 시트를 눌러 둔 동안만
+    const d = app.design;
+    if (ev.key === 'Backspace' || ev.key === 'Delete') { ev.preventDefault(); delTok(); }
+    else if (ev.key === 'ArrowLeft') { ev.preventDefault(); moveCur(-1); }
+    else if (ev.key === 'ArrowRight') { ev.preventDefault(); moveCur(1); }
+    else if (ev.key === 'ArrowUp' && d.sel > 0) { ev.preventDefault(); selRung(d.sel - 1); }
+    else if (ev.key === 'ArrowDown' && d.sel < d.rungs.length - 1) { ev.preventDefault(); selRung(d.sel + 1); }
+    else if (ev.key === '(' || ev.key === ')' || ev.key === '|') { ev.preventDefault(); insTok(ev.key); }
+    else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); dUndo(); }
+  });
+}
+
+/* ======================================================================
    배선 연습 — 트레이너 단자에 선 꽂기
    ====================================================================== */
 const WIRE = E.WIRE;
@@ -1480,29 +1933,69 @@ const FLUID_NOTE = '밸브는 지금 연결된 칸으로 밀려나요 · 진한 
 app.wire = { target: 'fix', wires: [], tubes: [], undo: [], sel: null, selP: null, selWire: -1, selTube: -1, hover: null, hoverP: null, ghost: false, live: true, panel: null, W: null, AM: null, airOn: true, auto: null, autoAir: null, check: null, checkAir: null, run: null, stale: false, flash: null, confirmAuto: false };
 const WP = { svg: null };
 /* 기본 → 응용을 한 배선에서 이어 하므로 선 · 관 · 설정값은 단계와 상관없이 문제마다 하나 */
-function wireKey() { return 'wireS.' + app.P.key; }
+/* 기준 회로: draw = 도면(정정 · 응용), model = 모범 재설계, mine = 내 설계. 선과 통과 기록은 기준 회로마다 따로 */
+const refSfx = () => (app.wire.ref === 'model' ? '.m' : app.wire.ref === 'mine' ? '.u' : '');
+function wireKey() { return 'wireS.' + app.P.key + refSfx(); }
+function passKey() { return 'passS.' + app.P.key + refSfx(); }
+function refName() { const w = app.wire, isApp = w.target === 'app' && app.P.app; return w.ref === 'model' ? '모범 재설계' + (isApp ? ' (응용)' : ' (기본)') : w.ref === 'mine' ? '내 설계' + (isApp ? ' (응용)' : ' (기본)') : (isApp ? '응용 회로' : '정정 도면'); }
+function refWord() { return app.wire.ref === 'model' ? '모범 재설계' : app.wire.ref === 'mine' ? '내 설계' : '정정 도면'; }
+/* 내 설계 기준인데 설계가 비었거나 틀렸으면 도면 기준으로 (true = 바꿨으니 다시 그리기) */
+function wireRefSanity() {
+  const w = app.wire, P = app.P;
+  if (w.ref !== 'mine') return false;
+  if (!mineOk('basic') && !(P.kind === 'pneu' && w.target === 'app' && mineOk('app'))) { w.ref = 'draw'; store.set('wref.' + P.key, 'draw'); setTimeout(() => wireToast('내 설계에 고칠 곳이 있어서 도면 기준으로 돌아왔어요. 재설계 탭에서 "동작 확인"부터 해 보세요.', 6000), 80); return true; }
+  if (P.kind === 'pneu' && P.app && w.target === 'app' && !mineOk('app')) { w.target = 'fix'; store.set('stage.' + P.key, 'fix'); setTimeout(() => wireToast('내 설계에 ② 응용 회로가 아직 없어서 ① 기본 동작으로 왔어요. 재설계 탭의 ② 응용 동작에서 만들어요.', 6000), 80); return true; }
+  if (P.kind === 'pneu' && P.app && w.target === 'fix' && !mineOk('basic')) { w.target = 'app'; store.set('stage.' + P.key, 'app'); return true; }
+  return false;
+}
+function setWireRef(k) {
+  const w = app.wire, P = app.P; if (w.ref === k) return;
+  w.ref = k; store.set('wref.' + P.key, k);
+  rebuild();
+  if (w.ref === k) wireToast((k === 'draw' ? '도면(정정 · 응용) 기준' : (k === 'model' ? '모범 재설계' : '내 설계') + ' 기준') + `으로 배선해요. 선은 기준 회로마다 따로 저장돼요(부품 · ${P.kind === 'hyd' ? '호스' : '관'}는 같이 써요).`, 5500);
+}
+function refBar() {
+  const w = app.wire, bar = h('div', 'wref'); bar.id = 'wRef';
+  bar.appendChild(h('span', 'wrefl', '기준 회로'));
+  const seg = h('div', 'seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', '배선 기준 회로');
+  for (const [k, l] of [['draw', '도면'], ['model', '모범 재설계'], ['mine', '내 설계']]) {
+    const b = h('button', w.ref === k ? 'on' : '', l);
+    if (k === 'mine' && !mineOk('basic') && !mineOk('app')) { b.disabled = true; b.title = '재설계 탭에서 내 설계를 먼저 만들어요'; }
+    b.onclick = () => setWireRef(k);
+    seg.appendChild(b);
+  }
+  bar.appendChild(seg);
+  return bar;
+}
 function placeKey() { return 'placeS.' + app.P.key; }
 const PNF = () => app.wire.full || app.wire.panel;   // 모범(전체) 보드: 부품 이름 · 모범 배선 · 모범 배관은 여기서
 const sameWires = (a, b) => a.length === b.length && a.every((x, i) => x && b[i] && x.a === b[i].a && x.b === b[i].b);
 function tubeKey() { return 'tubeS.' + app.P.key; }
 function preKey() { return 'preS.' + app.P.key; }
-function stagePass() { return store.get('passS.' + app.P.key, {}); }
-function stageDefs() {
+function stagePass() { return store.get(passKey(), {}); }
+function drawDefs() {
   const P = app.P, fix = E.applyPatches(P.ladder, P.fix).def;
   return { fix, app: P.app ? (P.app.ladder ? E.normalizeDef(P.app.ladder) : fix) : null };
 }
+function stageDefs() {
+  const P = app.P, ref = app.wire.ref;
+  if (ref === 'model' || ref === 'mine') {
+    const get = st => DES.designDef(ref === 'model' ? modelOf(st).rungs : myRungs(st), dMeta()).def;
+    const fix = get('basic');
+    return { fix, app: P.app ? (P.kind === 'pneu' ? get('app') : fix) : null };
+  }
+  return drawDefs();
+}
 /* 배선 연습 시뮬레이터 정의: 꽂은 선(넷리스트) + 공압 보드면 꽂은 관(공기 흐름) */
 function wireSimDef() { const w = app.wire; return { __net: w.W.net, __air: w.AM, __smap: w.panel.smap }; }
-function wireDef() {
-  const P = app.P;
-  if (app.wire.target === 'app' && P.app) return P.app.ladder ? E.normalizeDef(P.app.ladder) : E.applyPatches(P.ladder, P.fix).def;
-  return E.applyPatches(P.ladder, P.fix).def;
-}
+function wireDef() { const D = stageDefs(); return app.wire.target === 'app' && D.app ? D.app : D.fix; }
 /* 문제 · 기준 회로가 바뀔 때: 패널 만들고 저장된 선 불러오기 */
 function setupWire(PV, def) {
   const w = app.wire, P = app.P;
   const D = stageDefs(), other = w.target === 'app' ? D.fix : D.app;
-  w.popt = { PV, def, union: other ? [other] : [] };
+  // 랙(릴레이 · 스위치 유닛)은 기준 회로와 상관없이 도면과 같게: 릴레이 개수 고정
+  const DD = w.ref !== 'draw' ? drawDefs() : null;
+  w.popt = { PV, def, union: [other].concat(DD ? [DD.fix, DD.app] : []).filter(Boolean) };
   w.full = WIRE.makePanel(PV, def, { union: w.popt.union });
   w.presets = w.full.presets;
   const pre = store.get(preKey(), null);
@@ -2890,9 +3383,11 @@ function stageBar() {
     b.onclick = () => setStage(k);
     return b;
   };
-  bar.appendChild(mk('fix', '①', '기본 동작', '정정 도면대로'));
+  bar.appendChild(mk('fix', '①', '기본 동작', refWord() + '대로'));
   bar.appendChild(h('span', 'wsta', '→'));
-  bar.appendChild(mk('app', '②', '응용 동작', '같은 배선에서 이어서'));
+  const b2 = mk('app', '②', '응용 동작', '같은 배선에서 이어서');
+  if (w.ref === 'mine' && app.P.kind === 'pneu' && !mineOk('app')) { b2.disabled = true; b2.lastChild.textContent = '내 설계 ② 없음'; b2.title = '재설계 탭의 ② 응용 동작에서 내 설계를 먼저 만들어요'; }
+  bar.appendChild(b2);
   return bar;
 }
 function refreshStageBar() { const old = $('#wStage'); if (old) old.replaceWith(stageBar()); }
@@ -2934,11 +3429,12 @@ function setStage(k) {
 function wirePanel(body, title) {
   const P = app.P, w = app.wire, pn = w.panel, air = !!pn.air, isApp = w.target === 'app' && !!P.app, f = FW();
   title.textContent = air ? '배선 · 배관 연습' : '배선 연습';
+  body.appendChild(refBar());
   if (P.app) body.appendChild(stageBar());
   body.appendChild(h('p', 'note', isApp
-    ? `①에서 꽂은 배선${air ? '·배관' : ''}에서 이어서 응용 조건대로 고쳐요. 바뀐 곳은 전기 회로도에 보라색으로 표시돼요. 다 고치면 "응용 동작 검사"를 누르세요.`
-    : (air ? (f.oil ? '위는 실습장 트레이너와 같은 전기 단자, 아래는 유압 보드예요(오른쪽 위가 파워 유닛). 전원과 버스 점퍼는 꽂힌 상태로 시작해요. 먼저 부품함의 부품을 보드에 달고, 정정 도면대로 선을, 유압 회로도대로 호스를 꽂은 뒤 "기본 동작 검사"를 누르세요.' : '위는 실습장 트레이너와 같은 전기 단자, 아래는 공압 보드예요. 전원과 버스 점퍼는 꽂힌 상태로 시작해요. 먼저 부품함의 부품을 보드에 달고, 정정 도면대로 선을, 공압 회로도대로 관을 꽂은 뒤 "기본 동작 검사"를 누르세요.')
-      : '실습장 트레이너와 같은 단자예요. 전원과 버스 점퍼는 꽂힌 상태로 시작해요. 정정 도면대로 꽂고 "기본 동작 검사"를 누르세요.')
+    ? `①에서 꽂은 배선${air ? '·배관' : ''}에서 이어서 응용 조건대로 고쳐요. ${w.ref === 'draw' ? '바뀐 곳은 전기 회로도에 보라색으로 표시돼요' : '전기 회로도는 ' + refWord() + '의 응용 회로예요'}. 다 고치면 "응용 동작 검사"를 누르세요.`
+    : (air ? (f.oil ? `위는 실습장 트레이너와 같은 전기 단자, 아래는 유압 보드예요(오른쪽 위가 파워 유닛). 전원과 버스 점퍼는 꽂힌 상태로 시작해요. 먼저 부품함의 부품을 보드에 달고, ${refWord()}대로 선을, 유압 회로도대로 호스를 꽂은 뒤 "기본 동작 검사"를 누르세요.` : `위는 실습장 트레이너와 같은 전기 단자, 아래는 공압 보드예요. 전원과 버스 점퍼는 꽂힌 상태로 시작해요. 먼저 부품함의 부품을 보드에 달고, ${refWord()}대로 선을, 공압 회로도대로 관을 꽂은 뒤 "기본 동작 검사"를 누르세요.`)
+      : `실습장 트레이너와 같은 단자예요. 전원과 버스 점퍼는 꽂힌 상태로 시작해요. ${refWord()}대로 꽂고 "기본 동작 검사"를 누르세요.`)
       + (P.app ? ' 통과하면 같은 배선에서 ② 응용 동작으로 이어가요.' : '')));
   if (air) { const ib = h('div', 'winst'); ib.id = 'wInst'; body.appendChild(ib); }
   if (isApp) {
@@ -2980,7 +3476,7 @@ function wirePanel(body, title) {
   row2.appendChild(h('span', 'note sm', '되돌리기로 원래 ' + (air ? (f.oil ? '선·호스를' : '선·관을') : '선을') + ' 다시 불러올 수 있어요.'));
   body.appendChild(row2);
   const gd = h('details', 'wtips wguide');
-  gd.appendChild(h('summary', null, `줄별 배선표 — ${isApp ? '응용 회로를' : '정정 도면을'} 단자 번호로 옮긴 것`));
+  gd.appendChild(h('summary', null, `줄별 배선표 — ${w.ref !== 'draw' ? refWord() + (isApp ? ' 응용 회로를' : '를') : isApp ? '응용 회로를' : '정정 도면을'} 단자 번호로 옮긴 것`));
   gd.appendChild(h('p', 'note sm', '모범 배선 기준이에요. 줄 이름을 누르면 그 줄의 선이 배선판에 점선으로, 도면에는 보라색으로 표시돼요. 전기 회로도의 접점을 눌러도 꽂을 단자를 알려줘요.'));
   gd.addEventListener('toggle', () => {
     if (!gd.open || gd.dataset.done) return; gd.dataset.done = '1';
@@ -3057,7 +3553,7 @@ function runStageCheck() {
   runWireRun();
   const ok = !!(w.run && w.run.ok && w.check && w.check.ok && (!air || (w.checkAir && w.checkAir.ok)) && (!w.inst || w.inst.ok));
   w.pass = ok;
-  if (ok) { const ps = stagePass(); ps[w.target] = true; store.set('passS.' + P.key, ps); }
+  if (ok) { const ps = stagePass(); ps[w.target] = true; store.set(passKey(), ps); }
   renderWireResults(); refreshStageBar();
   if (!ok) {
     const first = (w.inst && w.inst.items.find(i => i.sev === 'err')) || w.check.items.find(i => i.sev === 'err' && (i.jacks.length || (i.wires || []).length)) || (w.checkAir && w.checkAir.items.find(i => i.sev === 'err' && ((i.ports || []).length || (i.tubes || []).length)));
@@ -3141,7 +3637,12 @@ function renderWireResults() {
   }
   if (w.pass && !w.stale) {
     const nx = h('div', 'wnext');
-    if (w.target === 'fix' && P.app) {
+    if (w.target === 'fix' && P.app && w.ref === 'mine' && P.kind === 'pneu' && !mineOk('app')) {
+      nx.appendChild(h('p', null, '① 기본 동작 통과! 내 설계에는 아직 ② 응용 회로가 없어요. 재설계 탭의 ② 응용 동작에서 만들면 같은 배선에서 이어갈 수 있어요.'));
+      const b = h('button', 'btn primary', '② 응용 회로 설계하러 가기 →');
+      b.onclick = () => { const d = app.design; d.mode = 'mine'; store.set('dmode', 'mine'); d.stage = 'app'; store.set('dstage.' + P.key, 'app'); d.rungs = myRungs('app'); d.sel = 0; d.cur = d.rungs.length ? d.rungs[0].t.length : 0; d.undo = []; buildProblem(P.key, 'design'); };
+      nx.appendChild(b);
+    } else if (w.target === 'fix' && P.app) {
       nx.appendChild(h('p', null, `① 기본 동작 통과! 시험처럼 지금 배선${air ? '·배관' : ''}을 그대로 두고 응용 동작으로 이어가요.`));
       const b = h('button', 'btn primary', '② 응용 동작으로 이어가기 →'); b.onclick = () => setStage('app');
       nx.appendChild(b);
@@ -3251,7 +3752,7 @@ function bindWireTools() {
     w.wiresAll = WIRE.startWires(PNF()); w.tubesAll = []; w.selWire = -1; w.selTube = -1; w.selMod = null; w.placing = null;
     if (w.panel.air) w.place = {};
     w.presets.T1 = 0; w.presets.TOFF = 0; w.presets.C1 = 10; store.set(preKey(), w.presets);
-    store.set('passS.' + app.P.key, {});
+    store.set(passKey(), {});
     placeChanged(true); wirePreNote(); refreshStageBar();
     wireToast(`처음 상태로 — 전원 · 버스 점퍼만 꽂혀 있어요${w.panel.air ? `. 부품은 모두 부품함으로 돌아갔고 ${FW().tube}도 모두 뺐어요` : ''}. 타이머 0.0초 · 카운터 10으로 돌려 놓았어요.`, 5000);
   };
@@ -3289,7 +3790,8 @@ function init() {
   $('#stepMode').onchange = ev => { app.stepMode = ev.target.checked; $('#nextBtn').hidden = !app.stepMode; app.waitStep = false; };
   $('#nextBtn').onclick = () => { app.waitStep = false; };
   bindPB($('#pbBtn')); bindPB($('#fab'));
-  bindWireTools(); bindFloats(); bindFluidRef();
+  bindWireTools(); bindFloats(); bindFluidRef(); bindDesignKeys();
+  document.addEventListener('pointerdown', ev => { app.design.kbd = !!(ev.target.closest && ev.target.closest('#sheetDesign')); }, true);
   app.wire.tno = store.get('wireTno', true); $('#tnoToggle').checked = app.wire.tno;
   $('#tnoToggle').onchange = ev => { app.wire.tno = ev.target.checked; store.set('wireTno', app.wire.tno); $('#ladderSvg').classList.toggle('tnoff', !app.wire.tno); };
   bindPBX($('#pb2Btn'), 'PB2'); bindPBX($('#pb3Btn'), 'PB3');

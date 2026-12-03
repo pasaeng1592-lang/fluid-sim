@@ -24,6 +24,7 @@
         <button role="tab" data-view="fix" aria-selected="false"><span class="mdot"></span>정정 도면</button>
         <button role="tab" data-view="prac" aria-selected="false"><span class="mdot"></span>오류 연습</button>
         <button role="tab" data-view="app" aria-selected="false" id="appTab"><span class="mdot"></span>응용 동작</button>
+        <button role="tab" data-view="design" aria-selected="false" id="designTab"><span class="mdot"></span>재설계</button>
         <button role="tab" data-view="wire" aria-selected="false" id="wireTab"><span class="mdot"></span>배선 연습</button>
       </nav>
     </div>
@@ -46,6 +47,10 @@
         <div class="wtoast" id="wToast" role="status" aria-live="polite" hidden></div>
         <div class="sheetbody" id="wireBody"><svg id="wireSvg" class="wiresvg" role="application" aria-label="트레이너 배선판: 단자를 누르고 이을 단자를 누르면 선이 생겨요"></svg></div>
         <p class="legend" id="wireLegend">단자를 누른 뒤 이을 단자를 누르면 선이 생겨요(끌어서 놓아도 돼요) · 선을 누르면 선택돼요(선 지우기 · Delete) · 단자에 마우스를 올리면 전기적으로 이어진 단자가 함께 표시돼요 · 버튼(PBS)을 누르면 스위치가 눌려요</p>
+      </section>
+      <section class="sheet dsheet" id="sheetDesign" aria-label="재설계" hidden>
+        <div class="sheethead"><b>재설계 · 릴레이 개수는 그대로, 전기 회로를 새로 짜기</b></div>
+        <div class="dbody" id="dBody"></div>
       </section>
       <section class="sheet" id="sheetFluid" aria-label="공유압 회로도">
         <div class="sheethead"><b id="fluidTitle">다. 공압 회로도</b><span class="badge wv" id="fluidBadge" hidden>동작 화면</span><span class="sheetnote" id="fluidNote">밸브는 지금 연결된 칸으로 밀려나요 · 진한 파랑 = 압력, 연한 파랑 = 배기</span>
@@ -125,4 +130,5 @@
 <script>/*ENGINE*/</script>
 <script>/*DATA*/</script>
 <script>/*WIRE*/</script>
+<script>/*DESIGN*/</script>
 <script>/*UI*/</script>
