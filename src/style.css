@@ -327,17 +327,18 @@ svg text{font-family:var(--font-ui);fill:var(--ink)}
 .jk .jin{fill:#0b0c0e}
 .jk .jring{fill:none;stroke:none}
 .jk.on .jring{stroke:#ff5a3d;stroke-width:2.2}
-.jlbl{font-size:8.6px;fill:#30353a;font-family:var(--font-mono)}
+.jlbl{font-size:8.6px;fill:#30353a;font-family:var(--font-mono);paint-order:stroke;stroke:rgba(251,251,248,.92);stroke-width:2.6px;stroke-linejoin:round;pointer-events:none}
 .jhit{fill:transparent;cursor:crosshair;touch-action:none}
 .wr .whit{stroke:transparent;stroke-width:11;fill:none;cursor:pointer}
 .wr .wsh{stroke:rgba(0,0,0,.26);stroke-width:4.8;fill:none}
-.wr .wln{stroke-width:3;fill:none;stroke-linecap:round}
+.wr .wln{stroke-width:3;fill:none;stroke-linecap:round;stroke-linejoin:round}
 .wwires .wr{opacity:.88} .wwires .wr.sel,.wwires .wr:hover{opacity:1}
 .wr.c-r .wln{stroke:#a93129} .wr.c-b .wln{stroke:#2a52b8}
 .wr.c-r.on .wln{stroke:#ff4030}
 .wr.sel .wln{stroke-width:4.2;stroke-dasharray:8 4}
 .wr.sel .wsh{stroke:rgba(242,182,72,.9);stroke-width:9}
 .plug{stroke:rgba(0,0,0,.55);stroke-width:1} .plug.c-r{fill:#d8443a} .plug.c-b{fill:#3563d6}
+.plugboot{stroke-width:4;stroke-linecap:round;opacity:.92} .plugboot.c-r{stroke:#b83329} .plugboot.c-b{stroke:#2850b8}
 .plugin{fill:#111}
 .wplugs,.wghost,.wover{pointer-events:none}
 .gw{fill:none;stroke-width:2.2;stroke-dasharray:6 4;opacity:.8} .gw.c-r{stroke:#9b4fd6} .gw.c-b{stroke:#4f78d8}
@@ -659,6 +660,33 @@ svg text{font-family:var(--font-ui);fill:var(--ink)}
 .dcurrow .tk{cursor:pointer}
 .drungmark{fill:rgba(242,182,72,.10);stroke:#e0a43a;stroke-width:1.2;stroke-dasharray:5 4}
 .emptymsg{font-size:14px;fill:#8a9096}
+/* 재설계: 도면 위 마우스 일자·자기유지 그리기 */
+@media (pointer:fine){.designmode .ladder.ddraw-on{touch-action:none;cursor:crosshair}}
+.ladder.ddraw-on .dskel .skhit,.ladder.ddraw-on .dslot{cursor:pointer}
+.dskel .skline{stroke:#6c757d;stroke-width:1.7;stroke-dasharray:5 4;fill:none}
+.dskel.sel .skline{stroke:#c98a12;stroke-width:2.2}
+.dskel .skline.has{stroke:#2a56c6;stroke-dasharray:none}
+.dskel .skdot{fill:#6c757d}
+.dskel.sel .skdot{fill:#c98a12}
+.dskel .skhit{fill:transparent}
+.dslot rect{fill:#fff8e6;stroke:#d9a92a;stroke-width:1.1;rx:6}
+.dslot text{font-size:10.5px;font-weight:600;fill:#8a5a00;font-family:var(--font-ui);pointer-events:none}
+.dslot:hover rect{fill:#ffeeb8;stroke:#b26b00}
+.ddraw-hint{font-size:11.5px;fill:#8a9096;pointer-events:none}
+.ddraw-line{stroke:#2a56c6;stroke-width:2.6;fill:none;stroke-linecap:round}
+.ddraw-line.latch{stroke:#18a058;stroke-width:2.6}
+.ddraw-dash{stroke:#2a56c6;stroke-width:1.6;stroke-dasharray:5 4;fill:none}
+.ddraw-dot{fill:#18a058;stroke:#fff;stroke-width:1.2}
+.ddraw-tag rect{fill:#1d2530;stroke:#18a058;stroke-width:1.2;rx:6}
+.ddraw-tag.new rect{stroke:#2a56c6}
+.ddraw-tag text{font-size:11px;font-weight:700;fill:#fff;font-family:var(--font-ui)}
+.pk.dlatch{background:#e6f6ef;border-color:#6fbe98;color:#12553a;font-family:var(--font-ui);font-size:12.5px;font-weight:600}
+.pk.dlatch:hover{border-color:#18a058}
+.pop .poppgrid{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.pop .poppgrid button{border:1px solid var(--line-2);background:var(--bg-2);color:var(--fg);border-radius:6px;padding:3px 7px;font-family:var(--font-mono);font-size:12px;cursor:pointer}
+.pop .poppgrid button:hover{border-color:var(--amber);color:var(--amber)}
+.pop .poppgrid button.on{background:#2e2717;border-color:var(--amber);color:var(--amber)}
+.pop .popsep{font-size:11.5px;color:var(--muted);margin-top:6px;font-weight:600}
 /* 오른쪽 패널 */
 .dflash{margin:0 0 8px;padding:7px 9px;border-radius:7px;background:#2b2412;border:1px solid #6b5420;color:#ffd98a;font-size:12.5px;line-height:1.5}
 ul.dchk{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:5px;font-size:12.5px;line-height:1.5}

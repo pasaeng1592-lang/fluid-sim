@@ -121,16 +121,22 @@ let mapX = x => x;
 function renderLadder(svg, net, P, opt) {
   clear(svg);
   LM = opt.rail === 'circle' ? 66 : 46;
+  svg.classList.toggle('ddraw-on', !!(opt.designMine && app.design && app.design.drawMode));
   if (!net.cols.length) {   // 재설계: 아직 줄이 없음
     mapX = x => x;
     const W = 760, Hh = Math.ceil(Yp(E.H) + 38);
     svg.setAttribute('viewBox', `0 0 ${W} ${Hh}`); svg.setAttribute('width', W); svg.setAttribute('height', Hh);
     svg.style.width = '100%'; svg.style.maxWidth = W + 'px'; svg.style.minWidth = ''; svg.style.height = 'auto';
-    const g = S('g', null, svg);
-    S('line', { class: 'w', x1: 40, y1: Yp(0), x2: W - 40, y2: Yp(0) }, g); S('line', { class: 'w', x1: 40, y1: Yp(E.H), x2: W - 40, y2: Yp(E.H) }, g);
-    T(g, 44, Yp(0) - 9, '+24V', 'rail-lbl'); T(g, 44, Yp(E.H) - 9, '0V', 'rail-lbl');
-    T(g, W / 2, Hh / 2, '줄을 추가하면 여기에 도면이 그려져요', 'emptymsg', 'middle');
-    return { svg, items: [], wires: [], dotEls: [], gM: S('g', null, svg), byName: {}, colNo: {}, W, H: Hh };
+    const gW = S('g', null, svg), gD = S('g', null, svg), gE = S('g', null, svg), gM = S('g', null, svg);
+    S('line', { class: 'w', x1: 40, y1: Yp(0), x2: W - 40, y2: Yp(0) }, gW); S('line', { class: 'w', x1: 40, y1: Yp(E.H), x2: W - 40, y2: Yp(E.H) }, gW);
+    T(gW, 44, Yp(0) - 9, '+24V', 'rail-lbl'); T(gW, 44, Yp(E.H) - 9, '0V', 'rail-lbl');
+    if (!(opt.designMine && app.design.rungs.length)) {
+      const msg = opt.designMine && app.design.drawMode
+        ? '위(+24V)에서 아래(0V)로 마우스를 일자로 내려 그으면 새 줄이 만들어져요'
+        : '줄을 추가하면 여기에 도면이 그려져요';
+      T(gW, W / 2, Hh / 2, msg, 'emptymsg', 'middle');
+    }
+    return { svg, items: [], wires: [], dotEls: [], gW, gD, gE, gM, byName: {}, colNo: {}, W, H: Hh, railX0: 40, railX1: W - 40 };
   }
   // 솔레노이드 줄 오른쪽에는 밸브 기호 자리가 필요해서 간격을 넓힘 (표시용 좌표만)
   // 코일·솔레노이드가 있는 줄끼리는 이름표가 겹치지 않게 최소 간격을 둠 (솔레노이드 오른쪽에는 밸브 기호 자리)
@@ -145,7 +151,11 @@ function renderLadder(svg, net, P, opt) {
   }
   mapX = x => x + brk.reduce((s, b) => s + (b.x <= x + 1e-6 ? b.d : 0), 0);
   const maxX = Math.max(...net.cols.map(c => c.x));
-  const W = Math.ceil(X(maxX) + 60), H = Math.ceil(Yp(E.H) + 38);
+  const skelCount = opt.designMine && app.design && app.design.D
+    ? app.design.rungs.filter((_, i) => !app.design.D.spans.some(sp => sp.ri === i)).length
+    : 0;
+  const extraDrawW = opt.designMine ? (skelCount * 68 + 145) : 0;
+  const W = Math.ceil(X(maxX) + 60 + extraDrawW), H = Math.ceil(Yp(E.H) + 38);
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.setAttribute('width', W); svg.setAttribute('height', H);
   svg.style.width = '100%'; svg.style.maxWidth = Math.round(W * 1.25) + 'px'; svg.style.minWidth = Math.round(Math.min(W, Math.max(760, W * 0.84))) + 'px';
@@ -157,8 +167,10 @@ function renderLadder(svg, net, P, opt) {
   const topCols = net.cols.filter(c => Math.abs(c.y0) < 1e-6), botCols = net.cols.filter(c => Math.abs(c.y1 - E.H) < 1e-6);
   const xTop = Math.max(...topCols.map(c => c.x)), xBot = Math.max(...botCols.map(c => c.x));
   const xs = X(-0.55);
-  addW(xs, Yp(0), X(xTop), Yp(0), net.top);
-  addW(xs, Yp(E.H), X(xBot), Yp(E.H), net.bot);
+  const railX1Top = opt.designMine ? (W - 26) : X(xTop);
+  const railX1Bot = opt.designMine ? (W - 26) : X(xBot);
+  addW(xs, Yp(0), railX1Top, Yp(0), net.top);
+  addW(xs, Yp(E.H), railX1Bot, Yp(E.H), net.bot);
   if (opt.rail === 'circle') {
     S('circle', { cx: xs - 12, cy: Yp(0) - 14, r: 12, class: 'fsym' }, gW); T(gW, xs - 12, Yp(0) - 10, '24V', 'rail-lbl', 'middle').setAttribute('style', 'font-size:9.5px');
     S('line', { class: 'w', x1: xs - 12, y1: Yp(0) - 2, x2: xs - 12, y2: Yp(0) }, gW); S('line', { class: 'w', x1: xs - 12, y1: Yp(0), x2: xs, y2: Yp(0) }, gW);
@@ -227,7 +239,7 @@ function renderLadder(svg, net, P, opt) {
   }
   const byName = {};
   for (const it of items) (byName[it.e.name] = byName[it.e.name] || []).push(it);
-  return { svg, items, wires, dotEls, gM, byName, colNo, W, H };
+  return { svg, items, wires, dotEls, gW, gD, gE, gM, byName, colNo, W, H, railX0: xs, railX1: Math.max(railX1Top, railX1Bot) };
 }
 
 function updateLadder(L, sim) {
@@ -837,9 +849,9 @@ function rebuild(keepSim) {
   $('#fluidNote').textContent = wv ? (app.wire.panel.air ? (app.wire.panel.air.medium === 'oil' ? '꽂은 선·호스대로 움직여요 — 호스를 잘못 꽂으면 여기서도 도면과 다르게 움직여요 · 실린더·모터·밸브를 누르면 꽂을 커플러를 보여줘요' : '꽂은 선·관대로 움직여요 — 관을 잘못 꽂으면 여기서도 도면과 다르게 움직여요 · 실린더·밸브를 누르면 꽂을 포트를 보여줘요') : '꽂은 선대로 움직여요 — PB1(①PBS-1)을 누르면 여기서 실린더·모터 동작을 봐요') : FLUID_NOTE;
   applyFloats(wv);
   app.sim = wv ? new E.Sim(PV, wireSimDef()) : new E.Sim(PV, app.def);
-  app.L = renderLadder($('#ladderSvg'), wv ? net : app.sim.net, PV, { rail: P.rail, a1a2: P.a1a2, ghosts: app.view === 'fix', appMarks: app.view === 'app' || (wv && app.wire.target === 'app') });
+  app.L = renderLadder($('#ladderSvg'), wv ? net : app.sim.net, PV, { rail: P.rail, a1a2: P.a1a2, ghosts: app.view === 'fix', appMarks: app.view === 'app' || (wv && app.wire.target === 'app'), designMine: dv && app.design.mode === 'mine' });
   if (wv) annotateLadder();
-  if (dv) { renderDesignSheet(); designMark(); }
+  if (dv) { renderDesignSheet(); renderDesignSkels(); designMark(); }
   app.F = renderFluid($('#fluidSvg'), PV);
   app.St = renderStep($('#stepSvg'), PV);
   pbExtraUI();
@@ -847,6 +859,7 @@ function rebuild(keepSim) {
   app.lastProgKey = ''; app.waitStep = false;
   $('#nextBtn').hidden = !app.stepMode;
   bindLadder();
+  bindDesignCanvas();
   headerUI();
   errPanel();
   buildLeds();
@@ -1171,7 +1184,7 @@ function bindLadder() {
         if (canEdit() && ['no', 'nc', 'lsno', 'lsnc', 'coil', 'sol'].includes(it.e.type)) openEdit(it, ev);
         else if (canEdit() && it.e.type === 'sen') openSensorInfo(it, ev);
         else if (app.view === 'wire') { setXref(name, true); wireRefClick(it, ev); }
-        else if (app.view === 'design') { setXref(app.hoverName === name ? null : name, true); designLadderClick(it); }
+        else if (app.view === 'design') { setXref(app.hoverName === name ? null : name, true); designLadderClick(it, ev); }
         else setXref(app.hoverName === name ? null : name, true);
       });
     }
@@ -1497,7 +1510,7 @@ function updatePbExtra() {
    · 내 설계: 줄마다 "접점 식 → 출력", 바로 도면 · 시뮬레이터로 확인 → 그 회로로 배선 연습
    ====================================================================== */
 const DES = E.DESIGN;
-app.design = { stage: 'basic', mode: 'model', method: 'group', rungs: [], sel: 0, cur: 0, ab: 'a', undo: [], check: null, live: null, D: null, model: {}, sheetKey: '', liveTok: 0 };
+app.design = { stage: 'basic', mode: 'model', method: 'group', rungs: [], sel: 0, cur: 0, ab: 'a', drawMode: store.get('ddraw', true) !== false, undo: [], check: null, live: null, D: null, model: {}, sheetKey: '', liveTok: 0 };
 const METHOD_NAME = { group: '묶음 방식', step: '단계 방식' };
 const dMeta = () => ({ tsec: app.P.tsec || 3, cpre: app.P.cpre || 3 });
 function myAll() { const v = store.get('design.' + app.P.key, {}); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
@@ -1571,12 +1584,23 @@ function renderDesignSheet() {
     ? (d.method === 'group'
       ? `주어진 릴레이 ${pal.limit}개 안에서 묶음 방식으로 새로 짠 회로예요. 같은 실린더가 두 번 움직이기 전에 묶음을 나누고, 묶음 첫 릴레이만 자기유지 · 다음 묶음 릴레이 b접점으로 끊어요(마지막 묶음은 끝 센서 b접점). 오른쪽 "설계 순서"를 따라가면 직접 짤 수 있어요.`
       : `주어진 릴레이 ${pal.limit}개 안에서 단계 방식으로 새로 짠 회로예요. 단계마다 자기유지 릴레이를 두고, 사이클이 끝나면 K1을 끊어 한꺼번에 리셋해요. 오른쪽 "설계 순서"를 따라가면 직접 짤 수 있어요.`)
-    : `줄마다 "접점 → 출력"을 만들어요. 줄을 고르고 아래 버튼으로 커서 자리에 접점을 넣어요 — 직렬은 이어서, 병렬은 ( A ‖ B ). 바뀔 때마다 아래 도면이 바로 다시 그려지고 PB1로 돌려 볼 수 있어요.`;
+    : `줄마다 "접점 → 출력"을 만들어요. 아래 전기 회로도에서 마우스를 아래로 내려 그으면 일자 줄이 생기고, 기존 접점 옆으로 내려 그으면 자기유지(병렬)가 바로 그려져요.`;
   body.appendChild(h('p', 'dnote', intro + (P.kind !== 'pneu' && P.app ? ' 유압 응용은 유압 회로만 바뀌어서 전기 회로는 이 설계를 그대로 써요.' : '')));
   const list = h('div', 'dlist'); list.id = 'dList'; body.appendChild(list);
   if (d.mode === 'mine') {
     const tools = h('div', 'dtools');
     const add = h('button', 'btn sm lt dmain', '+ 줄 추가'); add.onclick = addRung; tools.appendChild(add);
+    const dm = h('button', 'btn sm lt' + (d.drawMode ? ' on' : ''), '✏️ 도면 마우스 그리기');
+    dm.id = 'dDrawBtn';
+    dm.title = '도면 위에서 마우스로 아래로 내려 그어 새 줄 또는 자기유지 그리기';
+    dm.onclick = () => {
+      d.drawMode = !d.drawMode;
+      store.set('ddraw', d.drawMode);
+      dm.classList.toggle('on', d.drawMode);
+      $('#ladderSvg').classList.toggle('ddraw-on', d.drawMode);
+      dFlash(d.drawMode ? '도면 그리기 켜짐: 빈 곳에서 아래로 그으면 새 줄, 접점 옆에서 아래로 그으면 자기유지가 됩니다.' : '도면 마우스 그리기를 껐어요.');
+    };
+    tools.appendChild(dm);
     const un = h('button', 'btn sm lt', '되돌리기'); un.id = 'dUndo'; un.onclick = dUndo; tools.appendChild(un);
     const ld = h('button', 'btn sm lt'); twoStep(ld, '모범 불러오기', '한 번 더 누르면 지금 설계를 모범으로 바꿔요', copyModelToMine); tools.appendChild(ld);
     const cl = h('button', 'btn sm lt'); twoStep(cl, '모두 지우기', '한 번 더 누르면 줄을 모두 지워요', () => dEdit(() => { d.rungs = []; d.sel = 0; d.cur = 0; })); tools.appendChild(cl);
@@ -1664,6 +1688,7 @@ function paletteEl(pal) {
   r1.appendChild(pk('(', 'dst', () => insTok('('), '묶음 시작'));
   r1.appendChild(pk('‖', 'dst', () => insTok('|'), '병렬 (또는) — 키보드 |'));
   r1.appendChild(pk(')', 'dst', () => insTok(')'), '묶음 끝'));
+  r1.appendChild(pk('자기유지', 'dlatch', addSelfHoldAtCursor, '커서 앞 접점에 자기유지(‖ 릴레이) 바로 걸기'));
   r1.appendChild(h('span', 'dsp'));
   r1.appendChild(pk('◀', 'dic', () => moveCur(-1), '커서 왼쪽'));
   r1.appendChild(pk('▶', 'dic', () => moveCur(1), '커서 오른쪽'));
@@ -1780,23 +1805,500 @@ function designChanged() {
   rebuild();
 }
 
-/* ---------- 도면에서 고른 줄 표시 ---------- */
+/* ---------- 도면에서 고른 줄 표시 · 미완성 줄(보조선) · 마우스 직선/자기유지 그리기 ---------- */
+function rungTopBlocks(tokens) {
+  const blocks = [];
+  let i = 0;
+  while (i < (tokens || []).length) {
+    if (tokens[i] === '(') {
+      let dep = 1, j = i + 1;
+      while (j < tokens.length && dep > 0) {
+        if (tokens[j] === '(') dep++;
+        else if (tokens[j] === ')') dep--;
+        j++;
+      }
+      blocks.push({ s: i, e: j, par: true });
+      i = j;
+    } else {
+      blocks.push({ s: i, e: i + 1, par: false });
+      i++;
+    }
+  }
+  return blocks;
+}
+function defaultHoldTok(ri, excludeSet) {
+  const r = app.design.rungs[ri];
+  const pal = DES.palette(app.P, app.design.stage);
+  const coilOut = r && r.o.find(o => /^K\d+$/.test(o));
+  if (coilOut && !(excludeSet && excludeSet.has(coilOut))) return { tok: coilOut, addOut: false };
+  const usedOut = new Set(app.design.rungs.flatMap(x => x.o || []));
+  const avail = pal.relays.find(k => !usedOut.has(k) && !(excludeSet && excludeSet.has(k)));
+  if (avail) return { tok: avail, addOut: !coilOut };
+  const anyK = pal.relays.find(k => !(excludeSet && excludeSet.has(k)));
+  return { tok: anyK || pal.relays[0] || 'K1', addOut: false };
+}
+function insertParallelBlock(ri, i0, i1, customTok) {
+  const d = app.design, r = d.rungs[ri];
+  if (!r) return null;
+  const blocks = rungTopBlocks(r.t);
+  if (!blocks.length) return null;
+  i0 = Math.max(0, Math.min(blocks.length - 1, i0));
+  i1 = Math.max(i0, Math.min(blocks.length - 1, i1));
+  const b0 = blocks[i0], b1 = blocks[i1];
+  const inner = r.t.slice(b0.s, b1.e);
+  const insideSet = new Set(inner.map(t => t.replace('/', '')));
+  const chosen = customTok ? { tok: customTok, addOut: false } : defaultHoldTok(ri, insideSet);
+  const newTok = chosen.tok;
+  dEdit(() => {
+    const rr = d.rungs[ri];
+    if (i0 === i1 && b0.par && rr.t[b0.e - 1] === ')') {
+      // 이미 ( A | B ) 형태면 중첩 없이 가지만 추가
+      rr.t.splice(b0.e - 1, 0, '|', newTok);
+      d.cur = b0.e + 1;
+    } else {
+      rr.t.splice(b0.s, b1.e - b0.s, '(', ...inner, '|', newTok, ')');
+      d.cur = b0.s + inner.length + 3;
+    }
+    d.sel = ri;
+    if (chosen.addOut && !rr.o.includes(newTok)) rr.o.push(newTok);
+  });
+  return newTok;
+}
+function addSelfHoldAtCursor() {
+  const d = app.design; if (d.mode !== 'mine') return;
+  if (!d.rungs.length) {
+    const pal = DES.palette(app.P, d.stage);
+    const pb = pal.pbs[0] || 'PB1', k1 = pal.relays[0] || 'K1';
+    dEdit(() => { d.rungs.push({ t: ['(', pb, '|', k1, ')'], o: [k1] }); d.sel = 0; d.cur = 5; });
+    dFlash(`1번 줄에 (${pb} ‖ ${k1}) 자기유지를 넣었어요.`);
+    return;
+  }
+  const r = d.rungs[d.sel];
+  if (!r.t.length) {
+    const pal = DES.palette(app.P, d.stage);
+    const pb = pal.pbs[0] || 'PB1', chosen = defaultHoldTok(d.sel, null);
+    dEdit(() => {
+      r.t.push('(', pb, '|', chosen.tok, ')');
+      if (chosen.addOut && !r.o.includes(chosen.tok)) r.o.push(chosen.tok);
+      d.cur = r.t.length;
+    });
+    dFlash(`(${pb} ‖ ${chosen.tok}) 자기유지를 넣었어요.`);
+    return;
+  }
+  const blocks = rungTopBlocks(r.t);
+  const curPos = Math.max(0, d.cur - 1);
+  let bi = blocks.findIndex(b => curPos >= b.s && curPos < b.e);
+  if (bi < 0) bi = 0;
+  const tok = insertParallelBlock(d.sel, bi, bi, null);
+  if (tok) dFlash(`${d.sel + 1}번 줄에 ${tok} 자기유지(병렬)를 걸었어요.`);
+}
+function renderDesignSkels() {
+  const L = app.L, d = app.design;
+  if (!L || !L.gW || !d.D || d.mode !== 'mine') return;
+  L.designSkels = [];
+  const skels = [];
+  let maxCompletedX = 0;
+  for (const sp of d.D.spans) {
+    const px = X(sp.x1);
+    if (px > maxCompletedX) maxCompletedX = px;
+  }
+  let nextX = maxCompletedX > 0 ? maxCompletedX + 76 : 112;
+  d.rungs.forEach((r, ri) => {
+    if (d.D.spans.some(sp => sp.ri === ri)) return;
+    const xPx = nextX;
+    nextX += 78;
+    const g = S('g', { class: 'dskel' + (d.sel === ri ? ' sel' : ''), 'data-skri': ri }, L.gW);
+    S('rect', { class: 'skhit', x: xPx - 24, y: Yp(0), width: 48, height: Yp(E.H) - Yp(0) }, g);
+    S('line', { class: 'skline' + (r.t.length || r.o.length ? ' has' : ''), x1: xPx, y1: Yp(0), x2: xPx, y2: Yp(E.H) }, g);
+    S('circle', { class: 'skdot', cx: xPx, cy: Yp(0), r: 3.4 }, g);
+    S('circle', { class: 'skdot', cx: xPx, cy: Yp(E.H), r: 3.4 }, g);
+    T(g, xPx, Yp(E.H) + 18, String(ri + 1), 'colno', 'middle');
+    // 이미 넣은 접점 미리보기 (출력 없이 접점만 먼저 넣은 경우)
+    const cToks = r.t.filter(t => t !== '(' && t !== ')' && t !== '|').slice(0, 4);
+    cToks.forEach((t, idx) => {
+      const b = t[0] === '/', nm = b ? t.slice(1) : t;
+      const type = /^PB/.test(nm) ? 'pb' : /^LS/.test(nm) ? (b ? 'lsnc' : 'lsno') : /^S\d/.test(nm) ? 'sen' : (b ? 'nc' : 'no');
+      const eg = S('g', { class: 'el ct', transform: `translate(${xPx},${Yp(1.2 + idx * 1.35)})` }, L.gE);
+      if (type === 'sen') drawSensor(eg, { type, name: nm, o: {} }, 'right');
+      else drawContact(eg, { type, name: nm, o: {} });
+    });
+    if (!cToks.length) {
+      const sl = S('g', { class: 'dslot', 'data-ri': ri, 'data-slot': 'c', transform: `translate(${xPx},${Yp(1.6)})` }, L.gE);
+      S('rect', { x: -25, y: -11, width: 50, height: 22 }, sl);
+      T(sl, 0, 4, '+ 접점', null, 'middle');
+    }
+    if (r.o.length) {
+      const o0 = r.o[0];
+      const oType = /^Y/.test(o0) ? 'sol' : /^T/.test(o0) ? 'tmr' : /^C\d+R$/.test(o0) ? 'crst' : /^C/.test(o0) ? 'cnt' : 'coil';
+      const cg = S('g', { class: 'el ' + (oType === 'sol' ? 'sol' : 'coil'), transform: `translate(${xPx},${Yp(8.7)})` }, L.gE);
+      drawCoil(cg, { type: oType, name: o0.replace(/R$/, ''), o: { pre: oType === 'tmr' ? (app.P.tsec || 3) : (app.P.cpre || 3) } }, false);
+    } else {
+      const sl2 = S('g', { class: 'dslot', 'data-ri': ri, 'data-slot': 'o', transform: `translate(${xPx},${Yp(8.5)})` }, L.gE);
+      S('rect', { x: -25, y: -11, width: 50, height: 22 }, sl2);
+      T(sl2, 0, 4, '+ 출력', null, 'middle');
+    }
+    L.designSkels.push({ ri, xPx, g });
+  });
+  if (d.drawMode && L.railX1 - Math.max(maxCompletedX, nextX - 78, 60) >= 85) {
+    const hx = Math.min(L.railX1 - 68, Math.max(maxCompletedX, nextX - 78, 80) + 74);
+    T(L.gW, hx, Yp(4.6), '↓ 아래로 그어 새 줄', 'ddraw-hint', 'middle');
+    T(L.gW, hx, Yp(5.2), '접점 옆 ↓ 그으면 자기유지', 'ddraw-hint', 'middle');
+  }
+}
 function designMark() {
   const svg = $('#ladderSvg'), old = svg.querySelector('.drungmark'); if (old) old.remove();
   const d = app.design; if (app.view !== 'design' || !d.D) return;
   const ri = d.mode === 'mine' ? d.sel : d.hl;
-  const sp = d.D.spans.find(s => s.ri === ri); if (!sp) return;
-  const x0 = X(sp.x0) - 34, x1 = X(sp.x1) + 30;
-  const r = S('rect', { class: 'drungmark', x: x0, y: Yp(0) - 6, width: x1 - x0, height: Yp(E.H) - Yp(0) + 12, rx: 8 });
-  svg.insertBefore(r, svg.firstChild);
+  const sp = d.D.spans.find(s => s.ri === ri);
+  if (sp) {
+    const x0 = X(sp.x0) - 34, x1 = X(sp.x1) + 30;
+    const r = S('rect', { class: 'drungmark', x: x0, y: Yp(0) - 6, width: x1 - x0, height: Yp(E.H) - Yp(0) + 12, rx: 8 });
+    svg.insertBefore(r, svg.firstChild);
+    return;
+  }
+  const sk = app.L && app.L.designSkels && app.L.designSkels.find(s => s.ri === ri);
+  if (sk) {
+    const r = S('rect', { class: 'drungmark', x: sk.xPx - 32, y: Yp(0) - 6, width: 64, height: Yp(E.H) - Yp(0) + 12, rx: 8 });
+    svg.insertBefore(r, svg.firstChild);
+  }
 }
-function designLadderClick(it) {
+function blockYBoundsForSpan(ri) {
+  const r = app.design.rungs[ri], L = app.L;
+  if (!r || !L) return [];
+  const blocks = rungTopBlocks(r.t);
+  const colItems = L.items
+    .filter(it => it.e.col && it.e.col.startsWith('d' + ri + '_') && !COILISH(it.e.type) && it.e.type !== 'sol')
+    .sort((a, b) => a.e.y - b.e.y);
+  // 같은 세로(xMain) 접점을 우선 정렬하고, 블록 순서별로 y 범위를 매핑
+  const mainCol = L.items.filter(it => it.e.col === 'd' + ri + '_0' && !COILISH(it.e.type) && it.e.type !== 'sol').sort((a, b) => a.e.y - b.e.y);
+  let cursor = 0;
+  function countMain(tokSlice) {
+    let cnt = 0, i = 0;
+    while (i < tokSlice.length) {
+      if (tokSlice[i] === '(') {
+        let dep = 1, j = i + 1;
+        while (j < tokSlice.length && dep > 0) {
+          if (tokSlice[j] === '(') dep++; else if (tokSlice[j] === ')') dep--;
+          j++;
+        }
+        const inner = tokSlice.slice(i + 1, j - 1);
+        // top-level '|' 로 나눈 가지 중 첫 번째(또는 센서가 포함된) 가지 개수를 합산
+        const branches = [[]];
+        let bdep = 0;
+        for (const tk of inner) {
+          if (tk === '(') bdep++; else if (tk === ')') bdep--;
+          if (tk === '|' && bdep === 0) branches.push([]); else branches[branches.length - 1].push(tk);
+        }
+        const mainBr = branches.find(br => br.some(x => /^S\d+$/.test(x))) || branches[0];
+        cnt += countMain(mainBr);
+        i = j;
+      } else {
+        cnt += 1; i++;
+      }
+    }
+    return cnt;
+  }
+  return blocks.map((b, bi) => {
+    const slice = r.t.slice(b.s, b.e);
+    const nMain = Math.max(1, countMain(slice));
+    const hits = mainCol.slice(cursor, cursor + nMain);
+    cursor += nMain;
+    if (!hits.length) {
+      const fb = colItems[Math.min(bi, colItems.length - 1)];
+      const yc = fb ? Yp(fb.e.y) : Yp(1.2 + bi * 1.4);
+      return { bi, b, yMin: yc - 22, yMax: yc + 22, items: fb ? [fb] : [] };
+    }
+    const yMin = Yp(hits[0].e.y) - 22, yMax = Yp(hits[hits.length - 1].e.y) + 22;
+    return { bi, b, yMin, yMax, items: hits };
+  });
+}
+function classifyDesignDrag(x0, x1, yTop, yBot) {
+  const d = app.design, L = app.L;
+  if (!d.D || !L) return { kind: 'new', riAt: 0, xPx: Math.max(96, x0) };
+  const xMid = (x0 + x1) / 2;
+  // 1) 기존 완성 줄 근처에서 접점 높이 구간과 겹치면 자기유지/병렬 가지 그리기
+  for (const sp of d.D.spans) {
+    const xMain = X(sp.x0), xRight = X(sp.x1);
+    if (xMid >= xMain - 24 && xMid <= xRight + 62) {
+      const bounds = blockYBoundsForSpan(sp.ri);
+      const hitIdx = [];
+      for (const bd of bounds) {
+        if (Math.min(yBot, bd.yMax) - Math.max(yTop, bd.yMin) >= 6) hitIdx.push(bd.bi);
+      }
+      if (hitIdx.length) {
+        const bFirst = bounds[hitIdx[0]], bLast = bounds[hitIdx[hitIdx.length - 1]];
+        const r = d.rungs[sp.ri];
+        const inner = r.t.slice(bFirst.b.s, bLast.b.e);
+        const insideSet = new Set(inner.map(t => t.replace('/', '')));
+        const hold = defaultHoldTok(sp.ri, insideSet);
+        const yDraw0 = bFirst.bi === 0 ? Yp(0) : Math.max(Yp(0) + 12, bFirst.yMin - 4);
+        const yDraw1 = Math.min(Yp(E.H) - 42, bLast.yMax + 4);
+        return { kind: 'latch', ri: sp.ri, i0: hitIdx[0], i1: hitIdx[hitIdx.length - 1], xMain, xBranch: xRight + 42, y0: yDraw0, y1: yDraw1, holdTok: hold.tok };
+      }
+    }
+  }
+  // 1b) 미완성 줄(보조선)에 이미 접점이 있는 경우에도 그 옆 아래 드래그로 자기유지 가능
+  for (const sk of (L.designSkels || [])) {
+    const r = d.rungs[sk.ri];
+    if (!r || !r.t.length) continue;
+    if (xMid >= sk.xPx - 24 && xMid <= sk.xPx + 62 && yTop <= Yp(6.8)) {
+      const blocks = rungTopBlocks(r.t);
+      const hitIdx = [];
+      for (let bi = 0; bi < Math.min(blocks.length, 4); bi++) {
+        const yc = Yp(1.2 + bi * 1.35);
+        if (Math.min(yBot, yc + 22) - Math.max(yTop, yc - 22) >= 6) hitIdx.push(bi);
+      }
+      if (!hitIdx.length) hitIdx.push(0);
+      const inner = r.t.slice(blocks[hitIdx[0]].s, blocks[hitIdx[hitIdx.length - 1]].e);
+      const hold = defaultHoldTok(sk.ri, new Set(inner.map(t => t.replace('/', ''))));
+      return { kind: 'latch', ri: sk.ri, i0: hitIdx[0], i1: hitIdx[hitIdx.length - 1], xMain: sk.xPx, xBranch: sk.xPx + 42, y0: Yp(0), y1: Math.min(Yp(E.H) - 42, Yp(1.2 + hitIdx[hitIdx.length - 1] * 1.35) + 26), holdTok: hold.tok };
+    }
+  }
+  // 2) 빈 공간에서 아래로 드래그 -> 일자 새 줄 위치 결정
+  const allPos = [];
+  for (const sp of d.D.spans) allPos.push({ ri: sp.ri, x: (X(sp.x0) + X(sp.x1)) / 2, xEnd: X(sp.x1) });
+  for (const sk of (L.designSkels || [])) allPos.push({ ri: sk.ri, x: sk.xPx, xEnd: sk.xPx });
+  allPos.sort((a, b) => a.x - b.x);
+  let riAt = d.rungs.length;
+  for (const p of allPos) {
+    if (xMid < p.x - 10) { riAt = p.ri; break; }
+  }
+  const minX = Math.max(L.railX0 + 38, 76), maxX = Math.max(minX, L.railX1 - 36);
+  const lastEnd = allPos.length ? allPos[allPos.length - 1].xEnd : minX - 66;
+  const xSnap = Math.max(minX, Math.min(maxX, Math.max(x0, riAt >= d.rungs.length && allPos.length ? Math.max(lastEnd + 66, x0) : x0)));
+  return { kind: 'new', riAt, xPx: xSnap };
+}
+function findAnchorForRung(ri) {
+  const sk = app.L && app.L.designSkels && app.L.designSkels.find(s => s.ri === ri);
+  if (sk && sk.g) return sk.g;
+  const it = app.L && app.L.items && app.L.items.find(x => x.e.col && x.e.col.startsWith('d' + ri + '_'));
+  return it ? it.g : null;
+}
+function openDesignPopAt(anchorEl, ri, focusTokInfo) {
+  const pop = $('#editPop'), body = $('#ladderBody');
+  const d = app.design, r = d.rungs[ri];
+  if (!pop || !body || !r) return;
+  const liveAnchor = (anchorEl && anchorEl.isConnected) ? anchorEl : findAnchorForRung(ri);
+  clear(pop); pop.hidden = false; pop.className = 'pop wide';
+  d._keepPop = true; setTimeout(() => { d._keepPop = false; }, 140);
+  const bb = body.getBoundingClientRect();
+  const rel = liveAnchor ? liveAnchor.getBoundingClientRect() : null;
+  if (rel) {
+    const pw = 308;
+    pop.style.left = Math.max(4, Math.min(body.scrollLeft + body.clientWidth - pw, rel.left - bb.left + body.scrollLeft - 80)) + 'px';
+    pop.style.top = Math.max(4, Math.min(Math.max(40, body.clientHeight - 200), rel.bottom - bb.top + 8)) + 'px';
+  }
+
+  const pal = DES.palette(app.P, d.stage);
+  if (focusTokInfo && focusTokInfo.tokIdx != null && r.t[focusTokInfo.tokIdx]) {
+    const tokIdx = focusTokInfo.tokIdx;
+    const raw = r.t[tokIdx];
+    const isB = raw[0] === '/', nm = isB ? raw.slice(1) : raw;
+    pop.appendChild(h('h3', null, `${ri + 1}번 줄 · ${nm} 접점 편집`));
+    const blocks = rungTopBlocks(r.t);
+    const bi = blocks.findIndex(b => tokIdx >= b.s && tokIdx < b.e);
+    if (bi >= 0) {
+      const holdRow = h('div', 'row');
+      const hb = h('button', 'btn sm primary', '⚡ 자기유지 걸기 (‖ 릴레이)');
+      hb.onclick = () => {
+        pop.hidden = true;
+        const tok = insertParallelBlock(ri, bi, bi, null);
+        if (tok) dFlash(`${ri + 1}번 줄 ${nm}에 ${tok} 자기유지를 걸었어요.`);
+      };
+      holdRow.appendChild(hb);
+      pop.appendChild(holdRow);
+    }
+    if (!/^(PB|S)\d/.test(nm)) {
+      const rAB = h('div', 'row'), seg = h('div', 'seg');
+      for (const [bVal, lbl] of [[false, 'a접점'], [true, 'b접점']]) {
+        const b = h('button', isB === bVal ? 'on' : '', lbl);
+        b.onclick = () => { dEdit(() => { r.t[tokIdx] = bVal ? '/' + nm : nm; }); pop.hidden = true; };
+        seg.appendChild(b);
+      }
+      rAB.appendChild(seg); pop.appendChild(rAB);
+    }
+    pop.appendChild(h('div', 'popsep', '다른 기기로 바꾸기'));
+    const grid = h('div', 'poppgrid');
+    for (const cand of [...pal.pbs, ...pal.relays, ...pal.ls, ...pal.sen, ...(pal.timer ? ['T1'] : []), ...(pal.counter ? ['C1'] : [])]) {
+      const b = h('button', cand === nm ? 'on' : '', cand);
+      b.onclick = () => {
+        const keepB = isB && !/^(PB|S)\d/.test(cand);
+        dEdit(() => { r.t[tokIdx] = keepB ? '/' + cand : cand; });
+        pop.hidden = true;
+      };
+      grid.appendChild(b);
+    }
+    pop.appendChild(grid);
+    const rAct = h('div', 'row');
+    const delB = h('button', 'btn sm', '접점 지우기');
+    delB.onclick = () => {
+      dEdit(() => {
+        // ( A | B ) 안에 2개만 남았을 때 하나 지우면 괄호 정리
+        if (tokIdx >= 2 && r.t[tokIdx - 1] === '|' && r.t[tokIdx - 2] === '(' && r.t[tokIdx + 1] === ')') { r.t.splice(tokIdx - 1, 3); }
+        else if (tokIdx >= 1 && r.t[tokIdx - 1] === '(' && r.t[tokIdx + 1] === '|') { r.t.splice(tokIdx, 2); }
+        else if (tokIdx >= 1 && r.t[tokIdx - 1] === '|') { r.t.splice(tokIdx - 1, 2); }
+        else r.t.splice(tokIdx, 1);
+      });
+      pop.hidden = true;
+    };
+    const clsB = h('button', 'btn sm', '닫기'); clsB.onclick = () => { pop.hidden = true; };
+    rAct.appendChild(delB); rAct.appendChild(clsB); pop.appendChild(rAct);
+    return;
+  }
+
+  pop.appendChild(h('h3', null, `${ri + 1}번 줄 · 도면에서 바로 넣기`));
+  const abRow = h('div', 'row'), seg = h('div', 'seg');
+  for (const [k, l] of [['a', 'a접점'], ['b', 'b접점']]) {
+    const b = h('button', d.ab === k ? 'on' : '', l);
+    b.onclick = () => { d.ab = k; refreshPalette(); openDesignPopAt(anchorEl, ri, null); };
+    seg.appendChild(b);
+  }
+  abRow.appendChild(seg); pop.appendChild(abRow);
+
+  pop.appendChild(h('div', 'popsep', '접점 추가'));
+  const gC = h('div', 'poppgrid');
+  for (const cand of [...pal.pbs, ...pal.relays, ...pal.ls, ...pal.sen, ...(pal.timer ? ['T1'] : []), ...(pal.counter ? ['C1'] : [])]) {
+    const b = h('button', '', cand);
+    b.onclick = () => {
+      const tk = d.ab === 'b' && !/^(PB|S)\d/.test(cand) ? '/' + cand : cand;
+      dEdit(() => { d.sel = ri; r.t.push(tk); d.cur = r.t.length; });
+      openDesignPopAt($('#editPop').hidden ? null : anchorEl, ri, null);
+    };
+    gC.appendChild(b);
+  }
+  pop.appendChild(gC);
+
+  pop.appendChild(h('div', 'popsep', '출력 선택'));
+  const gO = h('div', 'poppgrid');
+  const outs = [...pal.relays, ...pal.sols, ...(pal.timer ? ['T1'] : []), ...(pal.counter ? ['C1', 'C1R'] : [])];
+  for (const o of outs) {
+    const b = h('button', r.o.includes(o) ? 'on' : '', outLabel(o));
+    b.onclick = () => { d.sel = ri; toggleOut(o); pop.hidden = true; };
+    gO.appendChild(b);
+  }
+  pop.appendChild(gO);
+
+  const rFoot = h('div', 'row');
+  const delR = h('button', 'btn sm', '이 줄 지우기');
+  delR.onclick = () => { pop.hidden = true; delRung(ri); };
+  const close = h('button', 'btn sm', '닫기'); close.onclick = () => { pop.hidden = true; };
+  rFoot.appendChild(delR); rFoot.appendChild(close); pop.appendChild(rFoot);
+}
+function designLadderClick(it, ev) {
   const d = app.design, m = /^d(\d+)_/.exec(it.e.col || ''); if (!m) return;
   const ri = +m[1];
-  if (d.mode === 'mine') selRung(ri);
-  else { d.hl = ri; designMark(); }
+  if (d.mode === 'mine') {
+    selRung(ri);
+    const r = d.rungs[ri];
+    if (r) {
+      if (COILISH(it.e.type) || it.e.type === 'sol') {
+        openDesignPopAt(it.g, ri, null);
+      } else {
+        // 클릭한 기호 이름에 가장 가까운 토큰 인덱스를 찾아 편집/자기유지 팝업 표시
+        const b = it.e.type === 'nc' || it.e.type === 'lsnc';
+        const want = b ? '/' + it.e.name : it.e.name;
+        let tidx = r.t.indexOf(want);
+        if (tidx < 0) tidx = r.t.findIndex(t => t.replace('/', '') === it.e.name);
+        openDesignPopAt(it.g, ri, tidx >= 0 ? { tokIdx: tidx } : null);
+      }
+      if (ev) ev.stopPropagation();
+    }
+  } else {
+    d.hl = ri; designMark();
+  }
   const row = document.querySelector(`#dList .drung[data-ri="${ri}"]`);
-  if (row) { row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 900); row.scrollIntoView({ block: 'nearest' }); }
+  if (row) { row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 900); }
+}
+function bindDesignCanvas() {
+  const svg = $('#ladderSvg'), d = app.design;
+  if (!svg) return;
+  // 기존 리스너 정리 후 재설계 내 설계 모드일 때만 마우스 직선/자기유지 그리기 바인딩
+  svg.onpointerdown = null; svg.onpointermove = null; svg.onpointerup = null; svg.onpointercancel = null;
+  if (app.view !== 'design' || d.mode !== 'mine') return;
+
+  // 미완성 줄(dskel / dslot) 클릭 편집
+  svg.querySelectorAll('.dskel,.dslot').forEach(el => {
+    el.addEventListener('click', ev => {
+      ev.stopPropagation();
+      const ri = +(el.dataset.ri != null ? el.dataset.ri : el.getAttribute('data-skri'));
+      if (isNaN(ri) || !d.rungs[ri]) return;
+      selRung(ri);
+      openDesignPopAt(el, ri, null);
+    });
+  });
+
+  if (!d.drawMode) return;
+  const pt = ev => { const p = svg.createSVGPoint(); p.x = ev.clientX; p.y = ev.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
+  let drag = null, prevG = null;
+  const clearPrev = () => { if (prevG) { prevG.remove(); prevG = null; } };
+  const drawPrev = res => {
+    clearPrev();
+    prevG = S('g', { class: 'ddraw-prev', style: 'pointer-events:none' }, svg);
+    if (res.kind === 'latch') {
+      S('line', { class: 'ddraw-line latch', x1: res.xMain, y1: res.y0, x2: res.xBranch, y2: res.y0 }, prevG);
+      S('line', { class: 'ddraw-line latch', x1: res.xBranch, y1: res.y0, x2: res.xBranch, y2: res.y1 }, prevG);
+      S('line', { class: 'ddraw-line latch', x1: res.xMain, y1: res.y1, x2: res.xBranch, y2: res.y1 }, prevG);
+      S('circle', { class: 'ddraw-dot', cx: res.xMain, cy: res.y0, r: 3.8 }, prevG);
+      S('circle', { class: 'ddraw-dot', cx: res.xMain, cy: res.y1, r: 3.8 }, prevG);
+      const tg = S('g', { class: 'ddraw-tag', transform: `translate(${res.xBranch + 48},${(res.y0 + res.y1) / 2})` }, prevG);
+      const lbl = `자기유지 ${res.holdTok}`;
+      const w = Math.max(76, lbl.length * 9 + 14);
+      S('rect', { x: -w / 2, y: -11, width: w, height: 22 }, tg);
+      T(tg, 0, 4, lbl, null, 'middle');
+    } else {
+      S('line', { class: 'ddraw-line', x1: res.xPx, y1: Yp(0), x2: res.xPx, y2: Yp(E.H) }, prevG);
+      S('circle', { class: 'ddraw-dot', cx: res.xPx, cy: Yp(0), r: 3.8 }, prevG);
+      S('circle', { class: 'ddraw-dot', cx: res.xPx, cy: Yp(E.H), r: 3.8 }, prevG);
+      const tg = S('g', { class: 'ddraw-tag new', transform: `translate(${res.xPx},${Yp(4.6)})` }, prevG);
+      S('rect', { x: -34, y: -11, width: 68, height: 22 }, tg);
+      T(tg, 0, 4, '새 일자 줄', null, 'middle');
+    }
+  };
+
+  svg.onpointerdown = ev => {
+    if (ev.button !== 0) return;
+    if (ev.target.closest && ev.target.closest('.dslot')) return;
+    const p = pt(ev);
+    drag = { id: ev.pointerId, cx: ev.clientX, cy: ev.clientY, p0: p, moved: false, res: null };
+  };
+  svg.onpointermove = ev => {
+    if (!drag || drag.id !== ev.pointerId) return;
+    const dyPx = ev.clientY - drag.cy;
+    if (!drag.moved && dyPx >= 14) {
+      drag.moved = true;
+      pbUp(); // PB1 위에서 아래로 드래그를 시작했을 경우 누름 상태 해제
+      try { svg.setPointerCapture(ev.pointerId); } catch (e) { }
+    }
+    if (!drag.moved) return;
+    const p1 = pt(ev);
+    const yTop = Math.max(Yp(0), Math.min(drag.p0.y, p1.y));
+    const yBot = Math.min(Yp(E.H), Math.max(drag.p0.y, p1.y));
+    if (yBot - yTop < 20) { clearPrev(); drag.res = null; return; }
+    drag.res = classifyDesignDrag(drag.p0.x, p1.x, yTop, yBot);
+    drawPrev(drag.res);
+  };
+  const endDraw = ev => {
+    if (!drag || drag.id !== ev.pointerId) return;
+    const dg = drag; drag = null;
+    clearPrev();
+    if (!dg.moved || !dg.res || ev.type === 'pointercancel') return;
+    const res = dg.res;
+    if (res.kind === 'latch') {
+      const tok = insertParallelBlock(res.ri, res.i0, res.i1, null);
+      if (tok) dFlash(`${res.ri + 1}번 줄에 ${tok} 자기유지(병렬) 회로를 그렸어요.`);
+    } else {
+      dEdit(() => {
+        const at = Math.max(0, Math.min(d.rungs.length, res.riAt));
+        d.rungs.splice(at, 0, { t: [], o: [] });
+        d.sel = at; d.cur = 0;
+      });
+      const sk = app.L && app.L.designSkels && app.L.designSkels.find(s => s.ri === d.sel);
+      if (sk) openDesignPopAt(sk.g, d.sel, null);
+      dFlash(`${d.sel + 1}번 일자 줄을 그렸어요. 접점과 출력을 골라 주세요.`);
+    }
+  };
+  svg.onpointerup = endDraw;
+  svg.onpointercancel = endDraw;
 }
 
 /* ---------- 오른쪽: 설계 순서(모범) / 검사(내 설계) ---------- */
@@ -2922,29 +3424,103 @@ function renderFx(fx) {
     if (t !== 'E') T(gg, dx * 1.3 + (dx < 0 ? -5 : 5), dy * 1.3 + (dy < 0 ? -2 : 8), '쉭', 'apuft', dx < 0 ? 'end' : 'start');
   }
 }
-function wirePath(a, b) {
-  const pn = app.wire.panel, A = pn.jacks[a], B = pn.jacks[b];
+/* 단자별 연결선 부채꼴 슬롯 계산 — 같은 단자에 여러 선이 꽂혀도 사선으로 갈라져 보이게 */
+function buildWireSlots(pn, wires) {
+  const byJ = {};
+  (wires || []).forEach((w, i) => {
+    const A = pn.jacks[w.a], B = pn.jacks[w.b];
+    if (!A || !B) return;
+    (byJ[w.a] = byJ[w.a] || []).push({ i, side: 'a', ang: Math.atan2(B.y - A.y, B.x - A.x) });
+    (byJ[w.b] = byJ[w.b] || []).push({ i, side: 'b', ang: Math.atan2(A.y - B.y, A.x - B.x) });
+  });
+  const out = {};
+  for (const k in byJ) {
+    const list = byJ[k];
+    list.sort((x, y) => x.ang - y.ang);
+    list.forEach((it, idx) => {
+      const e = out[it.i] || (out[it.i] = {});
+      e[it.side] = { slot: idx, total: list.length };
+    });
+  }
+  return out;
+}
+/* 연결단자에서 라벨을 피해 사선(약 30~55도)으로 빠져나가는 단위 벡터 계산 */
+function jackExitVec(J, O, slotInfo) {
+  const dx = O.x - J.x, dy = O.y - J.y;
+  let vx = dx || 1, vy = dy || 1;
+  const len = Math.hypot(vx, vy) || 1;
+  vx /= len; vy /= len;
+  // 수직·수평에 지나치게 가까우면 사선 성분을 확보 (단자 번호가 있는 쪽은 피함)
+  if (Math.abs(vx) < 0.44) {
+    const sx = J.lp === 'w' ? 1 : J.lp === 'e' ? -1 : (dx >= 0 ? 1 : -1);
+    vx = sx * 0.56;
+    vy = (vy >= 0 ? 1 : -1) * Math.sqrt(Math.max(0.05, 1 - vx * vx));
+  }
+  if (Math.abs(vy) < 0.42) {
+    const sy = J.lp === 's' ? -1 : J.lp === 'n' ? 1 : (dy >= 0 ? 1 : -1);
+    vy = sy * 0.54;
+    vx = (vx >= 0 ? 1 : -1) * Math.sqrt(Math.max(0.05, 1 - vy * vy));
+  }
+  // 라벨 정면(n/s/e/w)과 정면 충돌 시 옆 사선으로 살짝 비틈
+  if (J.lp === 'n' && vy < -0.58 && Math.abs(vx) < 0.62) { vx = (vx >= 0 ? 1 : -1) * 0.66; vy = -0.75; }
+  if (J.lp === 's' && vy > 0.58 && Math.abs(vx) < 0.62) { vx = (vx >= 0 ? 1 : -1) * 0.66; vy = 0.75; }
+  let ang = Math.atan2(vy, vx);
+  if (slotInfo && slotInfo.total > 1) {
+    const step = Math.min(0.36, 1.35 / slotInfo.total);
+    ang += (slotInfo.slot - (slotInfo.total - 1) / 2) * step;
+  }
+  return { ux: Math.cos(ang), uy: Math.sin(ang) };
+}
+const r1 = v => Math.round(v * 10) / 10;
+function wireGeo(a, b, meta, ptOverride) {
+  const pn = app.wire.panel, A = pn.jacks[a], B = ptOverride || pn.jacks[b];
   if (!A || !B) return null;
   const dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy);
-  const s = Math.min(46, 8 + d * 0.13);
-  return `M${A.x},${A.y} C${A.x + dx * 0.25},${A.y + dy * 0.25 + s} ${B.x - dx * 0.25},${B.y - dy * 0.25 + s} ${B.x},${B.y}`;
+  const stub = ptOverride ? Math.min(18, Math.max(6, d * 0.22)) : Math.min(20, Math.max(8, d * 0.2));
+  const ea = jackExitVec(A, B, meta && meta.a);
+  const ax1 = A.x + ea.ux * stub, ay1 = A.y + ea.uy * stub;
+  if (ptOverride) {
+    const ctrl = Math.min(44, Math.max(10, d * 0.25));
+    const sag = Math.min(28, 6 + d * 0.08);
+    const dPath = `M${r1(A.x)},${r1(A.y)} L${r1(ax1)},${r1(ay1)} Q${r1((ax1 + B.x) / 2)},${r1(Math.max(ay1, B.y) + sag)} ${r1(B.x)},${r1(B.y)}`;
+    return { d: dPath, ea };
+  }
+  const eb = jackExitVec(B, A, meta && meta.b);
+  const bx1 = B.x + eb.ux * stub, by1 = B.y + eb.uy * stub;
+  const span = Math.hypot(bx1 - ax1, by1 - ay1);
+  const ctrl = Math.min(46, Math.max(12, span * 0.28));
+  const sag = Math.min(32, 6 + d * 0.09);
+  const c1x = ax1 + ea.ux * ctrl, c1y = ay1 + ea.uy * ctrl + sag;
+  const c2x = bx1 + eb.ux * ctrl, c2y = by1 + eb.uy * ctrl + sag;
+  const dPath = `M${r1(A.x)},${r1(A.y)} L${r1(ax1)},${r1(ay1)} C${r1(c1x)},${r1(c1y)} ${r1(c2x)},${r1(c2y)} ${r1(bx1)},${r1(by1)} L${r1(B.x)},${r1(B.y)}`;
+  return { d: dPath, ax1, ay1, bx1, by1, ea, eb };
 }
+function wirePath(a, b, meta) { const g = wireGeo(a, b, meta); return g ? g.d : null; }
 const wireColor = w => { const pn = app.wire.panel; return pn.jacks[w.a].pol === 'n' || pn.jacks[w.b].pol === 'n' ? 'b' : 'r'; };
 function renderWires() {
   const w = app.wire, pn = w.panel; if (!WP.gW) return;
   clear(WP.gW); clear(WP.gP); clear(WP.gG);
   WP.wires = [];
+  const slots = buildWireSlots(pn, w.wires);
   w.wires.forEach((x, i) => {
-    const d = wirePath(x.a, x.b), col = wireColor(x);
+    const geo = wireGeo(x.a, x.b, slots[i]), col = wireColor(x);
+    if (!geo) return;
+    const d = geo.d;
     const g = S('g', { class: 'wr c-' + col + (i === w.selWire ? ' sel' : ''), 'data-wire': i }, WP.gW);
     S('path', { class: 'whit', d }, g);
     S('path', { class: 'wsh', d }, g);
     const p = S('path', { class: 'wln', d }, g);
     WP.wires.push({ g, p, i, last: null });
-    for (const id of [x.a, x.b]) { const J = pn.jacks[id]; S('circle', { class: 'plug c-' + col, cx: J.x, cy: J.y, r: 5.6 }, WP.gP); S('circle', { class: 'plugin', cx: J.x, cy: J.y, r: 2 }, WP.gP); }
+    for (const [id, ev] of [[x.a, geo.ea], [x.b, geo.eb]]) {
+      const J = pn.jacks[id];
+      if (ev) S('line', { class: 'plugboot c-' + col, x1: r1(J.x), y1: r1(J.y), x2: r1(J.x + ev.ux * 7.5), y2: r1(J.y + ev.uy * 7.5) }, WP.gP);
+      S('circle', { class: 'plug c-' + col, cx: J.x, cy: J.y, r: 4.1 }, WP.gP);
+      S('circle', { class: 'plugin', cx: J.x, cy: J.y, r: 1.8 }, WP.gP);
+    }
   });
   if (w.ghost) {
-    for (const x of ensureAuto().wires) { const d = wirePath(x.a, x.b); if (d) S('path', { class: 'gw c-' + wireColor(x), d }, WP.gG); }
+    const gw = ensureAuto().wires, gSlots = buildWireSlots(pn, gw);
+    gw.forEach((x, i) => { const d = wirePath(x.a, x.b, gSlots[i]); if (d) S('path', { class: 'gw c-' + wireColor(x), d }, WP.gG); });
     // 안 단 부품의 모범 자리
     if (pn.air) { const B = pn.air.board, cur = curPlace(); for (const m of instMods()) if (!cur[m.pid]) { S('rect', { class: 'ghome', x: B.x + m.home[0], y: B.y + m.home[1], width: m.w, height: m.h, rx: 4 }, WP.gG); T(WP.gG, B.x + m.home[0] + m.w / 2, B.y + m.home[1] + Math.min(m.h / 2 + 4, 38), m.w < 60 ? (m.kind === 'sc' ? '속도' + m.plabel.slice(-1) : PART_BADGE[m.kind] || m.id) : partName(m), 'ghomet', 'middle'); } }
   }
@@ -2967,7 +3543,8 @@ function drawOverlay() {
     for (const id of w.flash.mods || []) { const m = pn.mods[id]; if (m) S('rect', { class: 'mfl', x: m.x - 6, y: m.y - 6, width: m.w + 12, height: m.h + 12, rx: 7 }, g); }
     for (const id of w.flash.jacks) ring(id, 'fl');
     for (const id of w.flash.ports || []) pring(id, 'fl');
-    for (const i of w.flash.wires) { const x = w.wires[i]; if (x) S('path', { class: 'oflw', d: wirePath(x.a, x.b) }, g); }
+    const slots = buildWireSlots(pn, w.wires);
+    for (const i of w.flash.wires) { const x = w.wires[i]; if (x) S('path', { class: 'oflw', d: wirePath(x.a, x.b, slots[i]) }, g); }
     if (A) for (const i of w.flash.tubes || []) { const x = w.tubes[i]; if (x) S('path', { class: 'oflt', d: tubePath(x.a, x.b) }, g); }
   }
   if (WP.rubber) S('path', { class: WP.rubberT ? 'orubt' : 'orub', d: WP.rubber }, g);
@@ -3198,7 +3775,7 @@ function bindPanel(svg) {
       if (drag.moved) {
         const p = pt(ev);
         if (drag.port) { WP.rubber = tubePath(drag.from, null, { x: p.x, y: p.y }); WP.rubberT = true; }
-        else { const J = w.panel.jacks[drag.from]; WP.rubber = `M${J.x},${J.y} Q${(J.x + p.x) / 2},${Math.max(J.y, p.y) + 30} ${p.x},${p.y}`; WP.rubberT = false; }
+        else { const g0 = wireGeo(drag.from, null, null, p); WP.rubber = g0 ? g0.d : null; WP.rubberT = false; }
         drawOverlay();
       }
       return;
@@ -3813,7 +4390,7 @@ function init() {
   app.wire.tno = store.get('wireTno', true); $('#tnoToggle').checked = app.wire.tno;
   $('#tnoToggle').onchange = ev => { app.wire.tno = ev.target.checked; store.set('wireTno', app.wire.tno); $('#ladderSvg').classList.toggle('tnoff', !app.wire.tno); };
   bindPBX($('#pb2Btn'), 'PB2'); bindPBX($('#pb3Btn'), 'PB3');
-  document.addEventListener('click', ev => { const pop = $('#editPop'); if (!pop.hidden && !pop.contains(ev.target) && !ev.target.closest('.el')) pop.hidden = true; const fp = $('#fluidPop'); if (fp && !fp.hidden && !fp.contains(ev.target)) fp.hidden = true; });
+  document.addEventListener('click', ev => { const pop = $('#editPop'); if (!pop.hidden && !pop.contains(ev.target) && !ev.target.closest('.el,.dskel,.dslot') && !(app.design && app.design._keepPop)) pop.hidden = true; const fp = $('#fluidPop'); if (fp && !fp.hidden && !fp.contains(ev.target)) fp.hidden = true; });
   window.addEventListener('hashchange', () => { const k = location.hash.slice(1); if (k && app.P && k !== app.P.key && PROBLEMS.some(p => p.key === k)) buildProblem(k, 'prob'); });
   const last = store.get('last', null);
   const hk = location.hash.slice(1);
