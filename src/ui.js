@@ -1896,7 +1896,6 @@ function renderDesignSkels() {
   const L = app.L, d = app.design;
   if (!L || !L.gW || !d.D || d.mode !== 'mine') return;
   L.designSkels = [];
-  const skels = [];
   let maxCompletedX = 0;
   for (const sp of d.D.spans) {
     const px = X(sp.x1);
@@ -2085,8 +2084,11 @@ function openDesignPopAt(anchorEl, ri, focusTokInfo) {
   const rel = liveAnchor ? liveAnchor.getBoundingClientRect() : null;
   if (rel) {
     const pw = 308;
-    pop.style.left = Math.max(4, Math.min(body.scrollLeft + body.clientWidth - pw, rel.left - bb.left + body.scrollLeft - 80)) + 'px';
-    pop.style.top = Math.max(4, Math.min(Math.max(40, body.clientHeight - 200), rel.bottom - bb.top + 8)) + 'px';
+    const isSkel = rel.height > 120;
+    const lx = isSkel ? (rel.right - bb.left + body.scrollLeft + 10) : (rel.left - bb.left + body.scrollLeft - 80);
+    const ty = isSkel ? (rel.top - bb.top + 64) : (rel.bottom - bb.top + 8);
+    pop.style.left = Math.max(4, Math.min(body.scrollLeft + body.clientWidth - pw, lx)) + 'px';
+    pop.style.top = Math.max(4, Math.min(Math.max(40, body.clientHeight - 220), ty)) + 'px';
   }
 
   const pal = DES.palette(app.P, d.stage);
@@ -2133,11 +2135,15 @@ function openDesignPopAt(anchorEl, ri, focusTokInfo) {
     const delB = h('button', 'btn sm', '접점 지우기');
     delB.onclick = () => {
       dEdit(() => {
-        // ( A | B ) 안에 2개만 남았을 때 하나 지우면 괄호 정리
-        if (tokIdx >= 2 && r.t[tokIdx - 1] === '|' && r.t[tokIdx - 2] === '(' && r.t[tokIdx + 1] === ')') { r.t.splice(tokIdx - 1, 3); }
-        else if (tokIdx >= 1 && r.t[tokIdx - 1] === '(' && r.t[tokIdx + 1] === '|') { r.t.splice(tokIdx, 2); }
-        else if (tokIdx >= 1 && r.t[tokIdx - 1] === '|') { r.t.splice(tokIdx - 1, 2); }
-        else r.t.splice(tokIdx, 1);
+        // 병렬 가지에서 접점을 지운 뒤 단일 항목만 남으면 불필요한 ( ) 제거
+        if (tokIdx >= 1 && r.t[tokIdx - 1] === '|') {
+          r.t.splice(tokIdx - 1, 2);
+          const openAt = tokIdx - 3;
+          if (openAt >= 0 && r.t[openAt] === '(' && r.t[openAt + 2] === ')') { r.t.splice(openAt + 2, 1); r.t.splice(openAt, 1); }
+        } else if (tokIdx >= 1 && r.t[tokIdx - 1] === '(' && r.t[tokIdx + 1] === '|') {
+          r.t.splice(tokIdx, 2);
+          if (r.t[tokIdx - 1] === '(' && r.t[tokIdx + 1] === ')') { r.t.splice(tokIdx + 1, 1); r.t.splice(tokIdx - 1, 1); }
+        } else r.t.splice(tokIdx, 1);
       });
       pop.hidden = true;
     };
